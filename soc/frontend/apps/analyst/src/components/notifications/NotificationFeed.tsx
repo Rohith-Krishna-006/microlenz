@@ -67,11 +67,11 @@ export function NotificationRow({ m, open, onToggle, onOpen }) {
             <b>{m.from}</b>
             <span className={"mzn-tag " + m.src}>{n ? "Mail" : "Teams"}</span>
             <span className="mzn-meta">
-              {n ? m.addr : m.role + " · " + m.ch}
+              {n ? m.addr : m.role + " Â· " + m.ch}
             </span>
           </span>
           {n ? <span className="mzn-subj">{m.subj}</span> : null}
-          <span className="mzn-prev">{m.body.replace(/\s+/g, " ")}</span>
+          <span className="mzn-prev">{String(m.body ?? "").replace(/\s+/g, " ")}</span>
         </span>
         <span className="mzn-time">{formatNotificationTime(m.t)}</span>
       </button>
