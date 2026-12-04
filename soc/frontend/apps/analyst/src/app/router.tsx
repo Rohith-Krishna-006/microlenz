@@ -21,7 +21,7 @@ async function requireAnalyst() {
     }
 
     const response = await fetch(
-      "http://127.0.0.1:8101/v1/auth/me",
+      (import.meta.env.DEV ? "http://127.0.0.1:8101/v1/auth/me" : "/v1/auth/me"),
       {
         headers: {
           Authorization: `Bearer ${session.access_token}`,

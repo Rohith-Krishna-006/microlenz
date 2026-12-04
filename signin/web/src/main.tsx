@@ -34,7 +34,7 @@ function PersonaRouter() {
         }
 
         const response = await fetch(
-          `${import.meta.env.VITE_API_BASE_URL}/v1/auth/me`,
+          `${import.meta.env.VITE_API_BASE_URL ?? ""}/v1/auth/me`,
           {
             headers: {
               Authorization: `Bearer ${session.access_token}`
