@@ -159,7 +159,7 @@ const MicrosoftMark = () => (
 );
 
 /* ───────── animated network background ───────── */
-function useNetworkBg(ref: RefObject<HTMLCanvasElement>) {
+function useNetworkBg(ref: RefObject<HTMLCanvasElement | null>) {
   useEffect(() => {
     const cv = ref.current!, ctx = cv.getContext("2d")!;
     const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -264,8 +264,6 @@ function SignInPage() {
   const signup = mode === "signup";
 
   // only allow same-site relative redirects
-  const nextParam = params.get("next");
-  const next = nextParam && nextParam.startsWith("/") && !nextParam.startsWith("//") ? nextParam : authConfig.afterLoginPath;
 
   const fail = (e: Error) =>
     setError(e instanceof TypeError ? "Cannot reach the server. Check your connection and try again." : e.message);
