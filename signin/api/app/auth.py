@@ -91,7 +91,7 @@ class User(Base):
 
 @lru_cache
 def _sessionmaker() -> async_sessionmaker[AsyncSession]:
-    engine = create_async_engine(get_settings().database_url or "", pool_pre_ping=True)
+    engine = create_async_engine(get_settings().database_url or "", pool_pre_ping=True, pool_size=2, max_overflow=0, pool_timeout=30, pool_recycle=300)
     return async_sessionmaker(engine, expire_on_commit=False)
 
 

@@ -45,7 +45,7 @@ def _make_engine(url: str) -> AsyncEngine:
             cur.close()
 
         return engine
-    return create_async_engine(url, pool_pre_ping=True)
+    return create_async_engine(url, pool_pre_ping=True, pool_size=2, max_overflow=0, pool_timeout=30, pool_recycle=300)
 
 
 class Stores:
