@@ -1,0 +1,16 @@
+{
+  "title": "Multiple failed logins followed by a successful login",
+  "severity": "High",
+  "product": "RAPID7_INSIGHTIDR",
+  "alert_category": "CredentialAccess",
+  "mitre_techniques": "T1110",
+  "description": "52 failed logins for k.nair@vertex-logistics.example from 185.220.101.47 within 4 minutes, then a successful sign-in on WS-VL-0442.",
+  "affected_user": "k.nair@vertex-logistics.example",
+  "affected_device": "WS-VL-0442",
+  "source_ip": "185.220.101.47",
+  "client": "Vertex Logistics",
+  "ip_reputation_score": 92,
+  "ip_is_anonymizer": 1,
+  "ip_seen_before_for_user": 0,
+  "post_activity_suspicious": 1
+}

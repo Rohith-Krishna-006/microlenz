@@ -1,0 +1,11 @@
+{
+  "title": "Impossible Travel Activity Detected",
+  "severity": "Medium",
+  "product": "RAPID7_INSIGHTIDR",
+  "alert_category": "CredentialAccess",
+  "mitre_techniques": "T1078",
+  "description": "User r.verma@vertex-logistics.example signed in from Mumbai (49.36.12.8) and 18 minutes later from Frankfurt (185.220.101.47). MFA was satisfied on both sign-ins. Call Rohit Verma on +91 98200 44112 to confirm.",
+  "affected_user": "r.verma@vertex-logistics.example",
+  "source_ip": "185.220.101.47",
+  "client": "Vertex Logistics"
+}

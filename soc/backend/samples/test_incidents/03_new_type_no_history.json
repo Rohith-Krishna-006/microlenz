@@ -1,0 +1,11 @@
+{
+  "title": "Unauthorised firmware push to smart HVAC controllers",
+  "severity": "High",
+  "product": "RAPID7_INSIGHTIDR",
+  "alert_category": "Impact",
+  "mitre_techniques": "T0839",
+  "description": "Building management server BMS-MH-02 (10.50.1.12) pushed unsigned firmware to 14 HVAC controllers at the Meridian Health Pune campus outside the change window. Facilities contact: Anil Desai.",
+  "affected_device": "BMS-MH-02",
+  "source_ip": "10.50.1.12",
+  "client": "Meridian Health"
+}

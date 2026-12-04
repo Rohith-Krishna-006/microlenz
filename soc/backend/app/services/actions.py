@@ -1,0 +1,177 @@
+"""Analyst actions. Each one updates the incident, writes ticket history and an audit entry, and publishes a
+live event. Resolving records the FINAL verdict (what the overview counts) and adds the incident to the RAG
+history (masked), so the next similar incident has a precedent.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from fastapi import HTTPException, status
+from sqlalchemy import select
+
+from app.core.security import User
+from app.db.base import incident_session
+from app.db.models import HistoricalCase, Incident, Playbook, TicketEvent, VerdictEvent
+from app.privacy.registry import get_registry
+from app.privacy.tokenizer import mask_free_text
+from app.services import audit
+from app.services.live import get_bus
+
+VERDICTS = {"TP": "True Positive", "FP": "False Positive"}
+
+
+async def _load(s, incident_id: str) -> Incident:
+    inc = (await s.execute(select(Incident).where(Incident.id == incident_id))).scalar_one_or_none()
+    if inc is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Incident not found")
+    return inc
+
+
+def _require_open(inc: Incident) -> None:
+    if inc.status == "Resolved":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Incident is already resolved")
+
+
+async def _finish(incident_id: str, user: User, action: str, verdict_changed: bool = False) -> None:
+    await audit.record("Incidents", action, incident_id, user.oid, user.name)
+    await get_bus().publish("incident.updated", {"id": incident_id})
+    if verdict_changed:  # TP/FP/pending counts changed: refresh the team overview now, not at the next half hour
+        from app.services.overview import compute_snapshot
+        try:
+            await compute_snapshot()
+        except Exception:  # the overview must never block an analyst action
+            import logging
+            logging.getLogger(__name__).exception("Overview refresh after %s failed", action)
+
+
+async def claim(incident_id: str, user: User) -> None:
+    async with incident_session() as s:
+        inc = await _load(s, incident_id)
+        _require_open(inc)
+        inc.owner_oid, inc.owner_name, inc.assigned_at = user.oid, user.name, datetime.now(timezone.utc)
+        if inc.status == "New":
+            inc.status = "In Progress"
+        s.add(TicketEvent(incident_id=incident_id, actor_oid=user.oid, actor_name=user.name, text=f"Claimed by {user.name}"))
+        await s.commit()
+    await _finish(incident_id, user, "Claimed incident")
+
+
+async def transfer(incident_id: str, user: User, to_name: str, to_oid: str | None, note: str) -> None:
+    if not note.strip():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A handoff note is required")
+    async with incident_session() as s:
+        inc = await _load(s, incident_id)
+        _require_open(inc)
+        inc.owner_oid, inc.owner_name, inc.assigned_at = to_oid, to_name, datetime.now(timezone.utc)
+        s.add(TicketEvent(incident_id=incident_id, actor_oid=user.oid, actor_name=user.name,
+                          text=f"Transferred to {to_name}: {note.strip()}"))
+        await s.commit()
+    await _finish(incident_id, user, "Transferred incident")
+
+
+async def escalate(incident_id: str, user: User, to_role: str, to_email: str | None, to_name: str | None,
+                   urgency: str, reason: str) -> None:
+    from app.services.assignment import find_person
+    if not reason.strip():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A reason is required")
+    person = find_person(to_role, to_email, to_name)
+    if person is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            f"Choose an active {to_role} from the directory (config/analysts.yml)")
+    now = datetime.now(timezone.utc)
+    hm = now.hour * 60 + now.minute
+    label = f"{person.name} ({to_role})"
+    async with incident_session() as s:
+        inc = await _load(s, incident_id)
+        _require_open(inc)
+        inc.escalated_to, inc.status = label, "Pending SME Review"
+        inc.escalation = {"by": user.name, "by_oid": user.oid, "to": label, "to_role": to_role, "to_name": person.name,
+                          "to_email": person.email, "to_oid": person.oid or None, "urg": urgency,
+                          "reason": reason.strip(), "ek": "aw", "st": f"Escalated – Awaiting {to_role} Review",
+                          "t": hm, "at": now.isoformat(),
+                          "lu": {"t": hm, "by": user.name, "cm": "Escalation submitted for review.", "act": ""}}
+        s.add(TicketEvent(incident_id=incident_id, actor_oid=user.oid, actor_name=user.name,
+                          text=f"Escalated to {label} <{person.email}> ({urgency}): {reason.strip()}"))
+        await s.commit()
+    await _finish(incident_id, user, f"Escalated incident to {to_role}")
+    from app.services.live import get_bus
+    await get_bus().publish("incident.escalated", {"id": incident_id, "to_role": to_role, "to_email": person.email})
+
+
+async def escalations_for(user: User) -> list[str]:
+    """Incident ids escalated to this SME / lead (for their page)."""
+    from app.services.assignment import Analyst
+    async with incident_session() as s:
+        rows = (await s.execute(select(Incident).where(Incident.escalation.isnot(None)))).scalars().all()
+    out = []
+    for r in rows:
+        e = r.escalation or {}
+        target = Analyst(e.get("to_name") or "", e.get("to_oid") or "", e.get("to_email") or "")
+        if target.matches(user):
+            out.append(r.id)
+    return out
+
+
+async def reopen(incident_id: str, user: User, reason: str) -> None:
+    """Analyst overrides an auto-closed False Positive: the incident goes back to work and the disagreement is
+    recorded as model feedback (verdict event 'analyst_reopen')."""
+    if len(reason.strip()) < 5:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Say why the auto-close looks wrong")
+    now = datetime.now(timezone.utc)
+    async with incident_session() as s:
+        inc = await _load(s, incident_id)
+        if not inc.auto_closed:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Only incidents auto-closed by the system can be reopened")
+        inc.auto_closed, inc.final_verdict, inc.final_at, inc.final_by_oid = False, None, None, None
+        inc.status = "In Progress"
+        if not inc.owner_name:
+            inc.owner_oid, inc.owner_name, inc.assigned_at = user.oid, user.name, now
+        s.add(VerdictEvent(incident_id=incident_id, stage="analyst_reopen", verdict="NR"))
+        s.add(TicketEvent(incident_id=incident_id, actor_oid=user.oid, actor_name=user.name,
+                          text=f"Auto-close overridden by {user.name}: reopened for investigation. Reason: {reason.strip()}"))
+        await s.commit()
+    await _finish(incident_id, user, "Reopened auto-closed incident (model feedback)", verdict_changed=True)
+
+
+async def add_note(incident_id: str, user: User, text: str) -> None:
+    if not text.strip():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A note is required")
+    async with incident_session() as s:
+        await _load(s, incident_id)
+        s.add(TicketEvent(incident_id=incident_id, actor_oid=user.oid, actor_name=user.name, kind="note", text=text.strip()))
+        await s.commit()
+    await _finish(incident_id, user, "Added analyst note")
+
+
+async def resolve(incident_id: str, user: User, verdict: str, notes: str, stage: str = "analyst") -> None:
+    if verdict not in VERDICTS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Select a final classification (TP or FP)")
+    if not notes.strip():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A note is required. Say what evidence supports your decision.")
+    now = datetime.now(timezone.utc)
+    async with incident_session() as s:
+        inc = await _load(s, incident_id)
+        _require_open(inc)
+        inc.final_verdict, inc.final_at, inc.final_by_oid, inc.status = verdict, now, user.oid, "Resolved"
+        s.add(VerdictEvent(incident_id=incident_id, stage=stage, verdict=verdict, at=now, actor_oid=user.oid))
+        s.add(TicketEvent(incident_id=incident_id, actor_oid=user.oid, actor_name=user.name,
+                          text=f"Resolved as {VERDICTS[verdict]}: {notes.strip()}"))
+        # Learn: the resolved incident becomes history for the RAG (masked; analyst notes masked too).
+        pb = (await s.execute(select(Playbook).where(Playbook.id == inc.playbook_id))).scalar_one_or_none() if inc.playbook_id else None
+        await s.merge(HistoricalCase(  # merge: a reopened-and-resolved-again incident updates its history entry
+            id=f"HC-{incident_id}", title=inc.title, summary=inc.description[:600],
+            steps_followed=(pb.steps if pb else []), verdict=verdict, playbook_id=inc.playbook_id,
+            outcome=f"Resolved as {VERDICTS[verdict]}. " + mask_free_text(notes.strip(), get_registry())[:400],
+            origin="resolved_incident"))
+        await s.commit()
+    await _finish(incident_id, user, f"Resolved incident as {VERDICTS[verdict]}", verdict_changed=True)
+
+
+async def approve_playbook(playbook_id: str, user: User) -> None:
+    async with incident_session() as s:
+        pb = (await s.execute(select(Playbook).where(Playbook.id == playbook_id))).scalar_one_or_none()
+        if pb is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Playbook not found")
+        pb.status, pb.approved_by_oid = "approved", user.oid
+        await s.commit()
+    await audit.record("Playbooks", "Approved generated playbook", playbook_id, user.oid, user.name)

@@ -1,0 +1,19 @@
+{
+  "title": "Credential Phishing email reported by user",
+  "severity": "High",
+  "product": "RAPID7_INSIGHTIDR",
+  "alert_category": "InitialAccess",
+  "mitre_techniques": "T1566.002",
+  "description": "Sunita Rao (sunita.rao@meridian-health.example) received a password-reset lure from it-support@meridian-helpdesk.xyz and clicked https://meridian-helpdesk.xyz/reset from WS-MH-0118.",
+  "affected_user": "sunita.rao@meridian-health.example",
+  "affected_device": "WS-MH-0118",
+  "recipient_email": "sunita.rao@meridian-health.example",
+  "sender_email_domain": "meridian-helpdesk.xyz",
+  "url": "https://meridian-helpdesk.xyz/reset",
+  "client": "Meridian Health",
+  "sender_first_time": 1,
+  "sender_mismatch_return_path": 1,
+  "sender_domain_age_days": 2,
+  "email_auth_fail_count": 2,
+  "executed_or_opened": 1
+}

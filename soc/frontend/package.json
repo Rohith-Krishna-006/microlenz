@@ -1,0 +1,20 @@
+{
+  "name": "microlenz-frontend",
+  "private": true,
+  "version": "1.0.0",
+  "description": "MicrolenZ SOC front end (analyst workspace + shared packages)",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @microlenz/analyst",
+    "build": "npm run build -w @microlenz/analyst",
+    "preview": "npm run preview -w @microlenz/analyst",
+    "typecheck": "npm run typecheck -w @microlenz/analyst",
+    "dev:live": "npm run dev:live -w @microlenz/analyst"
+  },
+  "engines": {
+    "node": ">=20.19"
+  }
+}

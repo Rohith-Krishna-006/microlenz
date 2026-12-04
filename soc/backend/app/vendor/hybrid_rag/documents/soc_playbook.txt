@@ -1,0 +1,234 @@
+SOC Alert Investigation Playbooks 
+Investigation Steps & Guidance by Alert Type 
+ 
+Impossible Travel Activity Detected 
+This alert fires when the same user account signs in from two locations that are too far apart to have been reached through normal travel in the time between the two sign-ins. The investigation focuses on whether this reflects genuine account compromise or a benign explanation such as VPN use, real travel, or a cloud proxy. 
+1.	Previous authentication 
+Look back through the user's recent sign-in history to see whether this location, IP address, or pattern has shown up before. A recurring pattern (regular travel, a known VPN exit point) supports a benign explanation, while a location or network the account has never used before raises suspicion. 
+2.	User activity 
+Review what the account did immediately after the flagged sign-in. Routine, role-consistent activity is a good sign, but anything like a new mailbox rule, a bulk file download, or a change to MFA settings right after the sign-in is a strong indicator that the account has been taken over. 
+3.	IPs 
+Check the reputation and origin of the IP addresses involved. An IP that resolves to a known corporate VPN or a confirmed travel itinerary supports benign activity, while an IP flagged as a Tor exit node, anonymizing proxy, or known-malicious infrastructure should be treated as a serious warning sign. 
+4.	Prior information on user 
+Bring in context about the user themselves — their role, whether they travel for work, and whether they are a privileged account such as a domain or global admin. A travelling sales rep with manager confirmation can usually be closed quickly, while an unexpected login on a privileged account should be treated as high priority regardless of other signals. 
+Malware Detected and Blocked on Endpoint 
+This alert fires when the antimalware engine on a managed device detects and quarantines a file that matches a known or suspected malware signature. The goal of the investigation is to confirm what was found, how it got there, whether it actually ran before being blocked, and whether the endpoint or user needs further containment. 
+1.	Malware type 
+Identify what family or category of malware was detected. A well-known, signature-matched threat (generic trojan, adware, potentially unwanted application) is usually lower urgency than an unnamed or purely behavioral detection, which deserves closer scrutiny. 
+2.	Endpoint checking 
+Check the health and management status of the affected device. An unmanaged, high-risk, or already unhealthy device should be treated with more caution than a fully managed, low-risk asset, since it's more likely to have other gaps. 
+3.	When it is blocked 
+Establish the exact timeline of when the file was dropped versus when it was blocked. If the block happened immediately, before any related process or network activity, that's a clean quarantine. Any gap between the drop and the block leaves a window that needs to be checked for follow-on activity. 
+4.	Involved user — who is it 
+Identify who was logged into the device at the time of detection. An unexpected or unfamiliar account logged in when the malware appeared raises the priority of the case, independent of how dangerous the malware family itself is. 
+5.	Source of the malware 
+Trace back to how the file arrived — a browser download, an email attachment, removable media, or another process dropping it. This tells you whether the case is isolated to this endpoint or connects to a wider email or web-based campaign. 
+6.	Endpoint activity 
+Look at everything else happening on the device around the time of detection — new processes launched, outbound network connections, or persistence mechanisms like registry run keys or scheduled tasks. Any of these means the block wasn't fully preventive and the case should be escalated regardless of the malware's reputation. 
+7.	File reputation 
+Check whether the file is signed and trusted, and look up its hash against known-good or known-bad reputation sources. A validly signed binary with only a single detection is a good false-positive candidate; an unsigned or forged file is not. 
+8.	Alert history 
+Check whether this endpoint or user has triggered similar alerts before. Repeated detections on the same device or for the same person over recent weeks suggest the root cause hasn't actually been fixed, and the device may need a full reimage rather than another round of cleanup. 
+9.	User & endpoint further investigation 
+If anything from the earlier steps looks suspicious, check whether the same user has logged into other devices recently, and whether the same file or indicators show up there too, before closing the case. 
+Suspicious Inbox Forwarding Rule Created 
+This alert fires when a mailbox rule is created that automatically forwards or redirects incoming mail, which is one of the most common ways attackers maintain access to a mailbox after a compromise. The investigation focuses on confirming who created the rule, where mail is going, and whether the activity looks legitimate. 
+1.	User account & forwarded account info 
+Identify the mailbox owner and compare it against where the rule is forwarding mail to. A rule that sends the owner's mail to their own known personal account with a documented reason is very different from one quietly forwarding to an unfamiliar external address. 
+2.	Type of forwarding rule 
+Look at exactly how the rule is configured — whether it forwards or redirects, whether it keeps a copy in the original mailbox or deletes it, and whether it only targets certain messages, such as ones containing words like “invoice” or “payment.” Rules that silently delete the original and target financial keywords are a classic sign of business email compromise. 
+3.	Source IP 
+Check the IP address the rule was created from against the user's normal sign-in pattern. If it matches their usual working IP and they confirm making the change themselves, it's likely benign. If it's a new or unfamiliar IP, especially following a recent suspicious sign-in, treat the account as likely compromised. 
+Malicious URL Click Detected 
+This alert fires when a user clicks a link in an email that has been identified as malicious, either at the time of delivery or after the fact. The investigation needs to establish whether the link and its message were genuinely malicious, whether the click led to any further compromise, and whether the user needs to be notified. 1. ZAP → Quarantine 
+Check whether the message was automatically pulled back or quarantined after delivery (Zero-Hour Auto Purge) and compare that timing against when the user actually clicked. If the message was removed before the click, the user likely never reached the live page. 
+2.	User information & ID history 
+Look at the recipient's recent email history to see if they've interacted with flagged senders before. A user with a pattern of engaging with suspicious mail is a higher priority case, independent of how this particular click turns out. 
+3.	Email authentications: DMARC, SPF, DKIM 
+Check whether the message passed or failed standard email authentication checks. A hard fail across the board combined with a spoofed display name is a strong sign of malicious intent, while a clean pass from a known partner domain supports a benign read. 
+4.	Sender path & return path 
+Compare the visible “From” address against the actual return path the message was sent through. A mismatch between the two is a classic spoofing technique used to make a malicious email look like it came from someone trustworthy. 
+5.	Sender info 
+Look at how established the sender is — how long they've been emailing the organization and how many other people they've contacted. A first-time sender with very low volume or a newly registered domain is far more suspicious than an established contact. 
+6.	Mail's attachments / URLs 
+Review any attachments or additional links included in the same message. Multiple redirects, shortened links, or a chain that ultimately leads to a credential-harvesting page are all strong indicators of malicious intent. 
+7.	URL's sandbox 
+Check the detonation/sandbox result for the specific URL that was clicked. This tells you definitively whether the link leads to a malicious page and whether it was actually blocked before the user reached it or whether they got through to the live content. 
+8.	User Office 365 audit logs — to check whether the account is compromised or not 
+Review the user's account activity in the hour or so after the click for signs of compromise — a new inbox rule, a mailbox permission change, or a sign-in from an unfamiliar location. Any of these means the account should be treated as compromised regardless of how the URL itself is classified. 
+9.	Sender history 
+Check whether this sender or their domain has been flagged in previous incidents against the organization. A domain with a track record of malicious mail should be blocked outright rather than evaluated message by message. 
+10.	If not malicious, no need to send mail 
+If every check above comes back clean, close the alert without notifying the user — there's no need to send a follow-up email or alert them to a false alarm. 
+Malicious File Detected in Email Attachment 
+This alert fires when an attachment in an email is flagged as malicious, either through signature matching or sandbox detonation. The investigation follows the same overall pattern as a malicious URL click, but focuses on the file itself — confirming it's genuinely dangerous, checking whether it reached or was opened by the recipient, and understanding how far it may have spread. 
+1.	ZAP → Quarantine 
+Check whether the message carrying the attachment was pulled back or quarantined tenant-wide before the recipient had a chance to open it. 
+2.	User information & ID history 
+Check whether this recipient regularly receives similar attachments as part of their normal role — for example, someone in Finance who routinely gets invoice templates — before treating the detection as unusual. 
+3.	Email authentications: DMARC, SPF, DKIM 
+Check the message's authentication results. Failures alongside a malicious attachment verdict increase confidence this is a targeted or spoofed delivery rather than an error from a legitimate partner. 
+4.	Sender path & return path 
+Compare the visible sender address against the actual return path. A mismatch on a message carrying a malicious file is a strong indicator of a deliberate phishing attempt. 
+5.	Sender info 
+Check how established the sender is with the organization. A long-standing partner with a single flagged message is a stronger false-positive candidate than a sender no one has heard from before. 
+6.	Mail's attachments / URLs 
+Review the attachment's file type, hash, and any links embedded inside it or in the surrounding message, to build a full picture of what the file is and what it does. 
+7.	URL's sandbox 
+Check the sandbox detonation result for the attachment itself. A behavioral verdict — for example, a macro that drops a second-stage payload or reaches out to a command-and-control server — is high confidence malicious, while a static signature-only match on an otherwise normal template is worth a closer manual look. 
+8.	User Office 365 audit logs — to check whether the account is compromised or not 
+Check whether the recipient actually opened or ran the attachment. Evidence that they did means this is no longer just an email alert — it needs to be escalated to check the endpoint itself. 
+9.	Sender history 
+Check whether this sender or domain has a track record of sending flagged messages before. Repeat offenders should be blocked outright rather than handled case by case. 
+10.	If not malicious, no need to send mail 
+If everything checks out clean, release the message from quarantine and close the alert — there's no need to notify the user or take further action. 
+Credential Phishing 
+This alert fires when a user receives an email containing a link to a fake login page designed to steal their password. The investigation focuses on confirming whether the link is genuinely malicious, whether anyone actually entered credentials, and how far the exposure has spread. 
+1.	Sender and link reputation 
+Check whether the sender domain is real or spoofed, and look up the link against known-bad reputation sources. 
+2.	Recipient scope 
+Determine how many users received the email — a single-target case is handled very differently from an org-wide blast. 
+3.	Click and login activity 
+Check whether anyone actually clicked the link, and if so, whether a login attempt followed from a new location afterward. 
+4.	Post-click account changes 
+For anyone who clicked, check for a new inbox forwarding rule or a new OAuth app consent immediately afterward — either is a strong sign the account is already compromised, not just exposed. 
+5.	Scope and containment 
+Find every recipient across mail logs, block the sender, URL, and IP at the gateway, and force a password reset plus new MFA for anyone who clicked. 
+Email Spoofing 
+This alert fires when an email is crafted to appear as though it came from someone it didn't, often failing SPF, DKIM, or DMARC checks. The investigation focuses on confirming the spoof, understanding who it targeted, and whether it's part of a larger phishing or BEC attempt. 
+1.	Authentication results 
+Check the SPF, DKIM, and DMARC results, and compare the visible “From” header against the actual envelope sender for a mismatch. 
+2.	Targeting pattern 
+Identify who received the spoofed message — a spoof aimed at finance or HR is more concerning than a random target, since it suggests a BEC setup. 
+3.	Reply-to and domain checks 
+Look at whether the reply-to domain differs from the “From” domain, and whether an internal address was spoofed from an external source. 
+4.	Downstream connection 
+Check whether this spoof is linked to a broader phishing or BEC campaign already in progress. 
+5.	Response 
+Tighten the DMARC policy toward enforcement (p=reject), add explicit anti-spoof rules for the abused domain, and notify the spoofed party if it's external. 
+Remote File Inclusion (RFI) 
+This alert fires when a web application is manipulated into loading and executing a remote file through a vulnerable include parameter, potentially handing an attacker remote code execution. The investigation focuses on confirming exploitation, checking for a dropped web shell, and determining whether the application needs to be patched or rebuilt. 
+1.	Trigger confirmation 
+Check the WAF alert for the malicious URL passed into the include parameter, and confirm whether the app tier made an outbound call to an external host as a result. 
+2.	Execution outcome 
+Determine whether the remote file actually executed — look for a web shell or other remote code running as a result. 
+3.	Persistence check 
+Look for signs the attacker established persistence after the initial execution, not just a one-time hit. 
+4.	Source and scope 
+Check the source IP for signs of broader endpoint enumeration against the same application. 
+5.	Containment 
+Patch the vulnerable include (disable allow_url_include or the framework equivalent), restrict egress from the app tier, and reimage the host if remote code execution is confirmed rather than just attempted. 
+Open Redirect 
+This alert fires when a redirect parameter on a trusted site can be manipulated to send users to an attacker-controlled URL, often used to add legitimacy to a phishing campaign. The investigation focuses on confirming the parameter is genuinely exploitable and understanding how it's being used. 
+1.	Parameter check 
+Confirm whether the redirect parameter accepts arbitrary external URLs rather than being restricted to an allow-list. 
+2.	Abuse pattern 
+Check whether the redirect is being chained with something more serious, such as an OAuth flow, to steal trust rather than just redirect traffic. 
+3.	User reports and volume 
+Look at how many users were actually redirected through the site, and whether any reported landing on a phishing page after clicking what looked like a legitimate link. 
+4.	Campaign context 
+Check whether this redirect is part of an active phishing campaign abusing the domain's reputation. 
+5.	Containment 
+Patch the redirect logic with a destination allow-list, tighten the WAF, and notify affected users if the exposure was significant. 
+Print-Based Exfiltration 
+This alert fires when sensitive documents are printed in a pattern consistent with physical removal rather than normal business use. The investigation focuses on whether the printing reflects a real intent to exfiltrate data physically, since this bypasses most network-based DLP controls entirely. 
+1.	Volume and content 
+Check for a print-volume spike tied to one user, and identify exactly what was printed and whether it contains sensitive information. 
+2.	Timing 
+Note when the printing occurred — after-hours printing is a stronger signal than the same activity during a normal workday. 
+3.	User context 
+Check whether the user is departing the organization or already under investigation for something else, which meaningfully raises the priority of the case. 
+4.	Pattern over time 
+Look at whether this is a one-off spike or a frequency that's been increasing, which points more toward a deliberate pattern than a coincidence. 
+5.	Response 
+Loop in HR/Legal given the physical and personnel nature of this alert, and restrict print access if the pattern and intent both point toward genuine exfiltration. 
+Database Mass Export 
+This alert fires when an insider runs an unusually large query or export against a production database, often pulling far more data than their role would normally require. The investigation focuses on whether this reflects legitimate analytics work or a deliberate attempt to remove sensitive data. 
+1.	Scope and content 
+Check the volume of the export and what kind of data it contains — PII, financial records, or intellectual property raise the stakes considerably over routine data. 
+2.	Access pattern 
+Determine whether the user is querying tables they don't normally touch as part of their role. 
+3.	Destination 
+Check whether the export went to a local file or was sent to another system, since that shapes how recoverable the situation is. 
+4.	Timing and repetition 
+Look at whether the query ran outside normal working hours, and whether this is a repeated pattern rather than an isolated incident. 
+5.	User context 
+Check the user's role and, notably, whether they are in the process of leaving the organization — departure status materially changes how this case should be prioritized. 
+6.	Response 
+Restrict database access pending review, involve HR/Legal, and audit exactly what was exported so the exposure is fully understood, not just flagged. 
+Mobile Malware (Android/iOS) 
+This alert fires when a malicious app is installed on a managed mobile device, typically through sideloading or a malicious app store listing. The investigation focuses on identifying what the malware actually does, what data it had access to, and whether the device and any accounts on it need to be reset. 
+1.	Detection source and app identity 
+Confirm the MDM/MTD alert for the malicious app and identify the malware family — a banking trojan, spyware, or stalkerware each carries a different response urgency. 
+2.	Installation path 
+Check whether the app was sideloaded onto a managed device or came through an official but compromised store listing. 
+3.	Permissions and data exposure 
+Look at what the app requested access to — contacts, SMS, microphone, or camera access materially raises the severity of the case. 
+4.	Network behavior 
+Check for command-and-control traffic originating from the device, which would confirm active compromise rather than a dormant install. 
+5.	Fleet impact 
+Check whether other devices in the fleet show the same app or indicators, since mobile malware distributed through a common channel rarely stays isolated to one device. 
+6.	Containment 
+Wipe the device via MDM, reset any corporate accounts that were active on it, and block sideloading going forward if that was the entry point. 
+Quantum 'Harvest Now, Decrypt Later' 
+This alert fires when encrypted traffic is captured by a source with characteristics suggesting longterm storage rather than real-time interception — consistent with an adversary intending to decrypt the data later once quantum computing makes today's encryption breakable. The investigation focuses less on immediate compromise and more on how sensitive the captured data is over the long term. 
+1.	Source characterization 
+Identify whether the capturing source shows high-value or nation-state-pattern characteristics rather than routine network noise. 
+2.	Data sensitivity horizon 
+Assess what kind of data was in the captured traffic and how long it needs to remain confidential — data that's only sensitive for weeks is a very different concern than data that must stay protected for years or decades. 
+3.	Current cryptographic exposure 
+Check what encryption algorithms were in use for the captured traffic and whether they're already known to be quantum-vulnerable. 
+4.	Migration readiness 
+Check whether a post-quantum migration plan and cryptographic asset inventory already exist, or whether this is the first prompt to start one. 
+5.	Response 
+This isn't a contain-and-close case in the traditional sense — begin crypto-agility planning, inventory cryptographic assets across the environment, and prioritize migrating long-term-sensitive data to post-quantum algorithms rather than expecting a single remediation step to close it. 
+Service Account Token Abuse (K8s/Cloud) 
+This alert fires when an attacker steals a service account's JWT or token from a pod or instance metadata service, using it to gain broader cluster or cloud access than a compromised user account alone would provide. The investigation focuses on how the token was obtained, how far it's been used, and cutting off that access path. 
+1.	Origin of access 
+Check whether the service account was authenticated from outside the cluster, and whether instance metadata was accessed from a pod that shouldn't have needed it. 
+2.	Scope and reach 
+Determine what the stolen token actually has permission to touch — a broadly scoped token is a materially bigger problem than a narrowly scoped one. 
+3.	Usage pattern 
+Look at the API calls made using the service account for anything anomalous relative to its normal behavior. 
+4.	Lateral movement 
+Check whether the token was used to move laterally into other cloud resources or cluster namespaces beyond its origin point. 
+5.	Persistence 
+Check whether the attacker created any persistence tied to the service account identity itself. 
+6.	Containment 
+Rotate the affected service account tokens immediately, tighten workload identity configuration (IRSA or equivalent), and add egress restrictions on the originating pods to prevent a repeat. 
+Calendar / Meeting Invite Phishing 
+This alert fires when a phishing attempt arrives as a calendar invite rather than an email — a format that in some mail clients gets auto-accepted, giving the malicious link or join URL more visibility than a normal phishing email would get. The investigation focuses on whether the invite was interacted with and how it entered the user's calendar in the first place. 
+1.	Sender and invite legitimacy 
+Check whether the invite came from an unknown or unexpected sender, and inspect the join URL or attachment for anything suspicious. 
+2.	Auto-accept exposure 
+Check whether the invite was auto-accepted by the user's calendar settings, since that changes how much visibility the malicious content already had. 
+3.	Interaction 
+Determine whether the user actually clicked the join URL, and if so, whether it led to a credential harvest page or a malware delivery attempt. 
+4.	Source pattern 
+Check whether the sending account is spoofed or genuinely compromised, and whether multiple users received a similar invite. 
+5.	Response 
+Block the sender and the URL, disable calendar auto-accept by policy going forward, and brief users on the pattern if it looks like a broader campaign rather than an isolated attempt. 
+DNS / Subdomain Enumeration 
+This alert fires when DNS query patterns suggest an attacker is systematically enumerating subdomains, typically searching for forgotten or weakly secured assets that were never meant to be found. The investigation focuses on identifying what was probed and whether any of it represents a real exposure. 
+1.	Query pattern 
+Check whether the DNS queries show a brute-force enumeration pattern rather than normal resolution traffic, and whether known tooling signatures (Sublist3r, Amass) are present. 
+2.	Certificate transparency correlation 
+Cross-check certificate transparency logs for the same reconnaissance pattern, since CT logs are a common companion source attackers use alongside direct DNS enumeration. 
+3.	Target assessment 
+Determine whether any of the enumerated subdomains are genuinely forgotten, unmaintained, or running outdated software. 
+4.	Takeover risk 
+Check specifically for subdomain takeover exposure — a subdomain pointing to a deprovisioned cloud resource is a much more urgent finding than a simple inventory gap. 
+5.	Response 
+Inventory every subdomain found in the probe, decommission anything unused, and put continuous monitoring in place for the domain going forward rather than treating this as a one-time cleanup. 
+Click-Jacking / UI Redress 
+This alert fires when an attacker embeds a site in a hidden or transparent iframe on their own page, tricking users into clicking on something they didn't intend to interact with. The investigation focuses on whether a sensitive action was actually exploited this way, not just whether the technique was attempted. 
+1.	Embedding confirmation 
+Check whether the site is actually being framed on an attacker-controlled page, and confirm whether X-Frame-Options or a CSP frame-ancestors policy is missing. 
+2.	Exploitable action 
+Identify whether the framed page exposes a sensitive action — a funds transfer or account deletion button is a serious finding, while a framed static content page is largely cosmetic. 
+3.	User impact 
+Check whether any users actually triggered the unintended action, and how many. 
+4.	Pattern over time 
+Determine whether this is an isolated finding (e.g., from a pen test) or an active, ongoing abuse pattern. 
+5.	Containment 
+Add X-Frame-Options: DENY or the equivalent CSP frame-ancestors directive, audit any actions that were triggered through the framed

@@ -1,0 +1,4 @@
+/* Order matters: Tailwind/shadcn layers first, then the MicrolenZ workspace styles (unlayered, so they win). */
+@import '../../../../packages/ui/src/styles.css';
+@import './app.css';
+@import './workspace-overrides.css';

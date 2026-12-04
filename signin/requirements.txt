@@ -1,0 +1,9 @@
+@'
+fastapi
+uvicorn
+pydantic-settings
+pyjwt[crypto]
+sqlalchemy[asyncio]
+asyncpg
+alembic
+'@ | Set-Content api\requirements.txt

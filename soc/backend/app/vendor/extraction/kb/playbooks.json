@@ -1,0 +1,176 @@
+[
+  {
+    "playbook_id": "PB-LM-RDP",
+    "name": "Lateral Movement via RDP",
+    "applies_to": [
+      "Lateral Movement via RDP",
+      "Lateral Movement via SMB"
+    ],
+    "steps": [
+      "Confirm RDP/SMB source and destination hosts from the alert",
+      "Isolate source host from the network (containment)",
+      "Disable or reset the implicated account; revoke active sessions",
+      "Collect authentication and process logs from source and targets",
+      "Hunt for further lateral movement and persistence",
+      "Document findings and escalate if confirmed compromise"
+    ],
+    "reasoning": "Interactive RDP to many hosts in a short window is high-risk lateral movement; rapid containment limits blast radius."
+  },
+  {
+    "playbook_id": "PB-PHISH-CRED",
+    "name": "Credential / AiTM / OAuth / Calendar Phishing",
+    "applies_to": [
+      "Credential Phishing",
+      "Adversary-in-the-Middle (AiTM) Phishing",
+      "OAuth Consent Phishing",
+      "Calendar / Meeting Invite Phishing",
+      "Spear Phishing",
+      "Email Spoofing"
+    ],
+    "steps": [
+      "Quarantine or delete malicious messages across mailboxes",
+      "Block sender domain/URL at email gateway and DNS if needed",
+      "Identify users who clicked or submitted credentials",
+      "Force password reset and revoke sessions/tokens for affected users",
+      "Review M365/Azure sign-in logs for suspicious follow-on access",
+      "User awareness note; close or escalate based on impact"
+    ],
+    "reasoning": "Credential and AiTM phishing lead to account takeover; stop delivery, reset credentials, and check for post-phish access."
+  },
+  {
+    "playbook_id": "PB-BF-MFA",
+    "name": "Brute Force / Password Spray / MFA Fatigue",
+    "applies_to": [
+      "Brute Force",
+      "Password Spraying",
+      "MFA Fatigue / Push Bombing"
+    ],
+    "steps": [
+      "Identify target accounts and source IPs from the alert",
+      "Block or throttle offending IPs at identity/firewall controls",
+      "Enforce or verify MFA; review fatigue-prone push configurations",
+      "Reset credentials for accounts with successful or likely compromise",
+      "Check sign-in logs for successful access after failures",
+      "Tune detection thresholds if recurring noise from IT tools"
+    ],
+    "reasoning": "Repeated auth failures or MFA push bombing indicate credential attack; block source and protect accounts before takeover."
+  },
+  {
+    "playbook_id": "PB-MAL-C2",
+    "name": "Malware / C2 / Fileless / Wiper / Macro",
+    "applies_to": [
+      "Beaconing / C2 Communication",
+      "Fileless Malware (In-Memory)",
+      "Wiper Malware",
+      "Macro Malware (Office Documents)",
+      "Cryptominer",
+      "Process Injection",
+      "Encryption Stage Detection"
+    ],
+    "steps": [
+      "Isolate the affected endpoint(s) immediately",
+      "Capture memory/disk evidence before major cleanup if severity warrants",
+      "Identify parent process, payload path, and network destinations",
+      "Block C2 domains/IPs; remove persistence mechanisms",
+      "Full AV/EDR scan and credential hygiene on the host",
+      "Scope enterprise for same IOC; escalate for ransomware/wiper patterns"
+    ],
+    "reasoning": "Active malware or C2 requires host isolation first to stop spread and further command execution."
+  },
+  {
+    "playbook_id": "PB-WEB",
+    "name": "Web Application Attacks (SQLi / XSS / SSRF / LFI / RFI)",
+    "applies_to": [
+      "SQL Injection (SQLi)",
+      "Cross-Site Scripting (XSS)",
+      "Server-Side Request Forgery (SSRF)",
+      "Path Traversal / LFI",
+      "Remote File Inclusion (RFI)",
+      "Open Redirect"
+    ],
+    "steps": [
+      "Confirm request patterns and targeted URL/parameters from WAF logs",
+      "Block attacking IP/ASN at WAF/firewall if still active",
+      "Assess whether exploitation succeeded (data access, file read, SSRF reachability)",
+      "Patch or virtual-patch the vulnerable parameter/app",
+      "Rotate secrets if exposure is suspected",
+      "Monitor for repeat probes; file app-sec ticket"
+    ],
+    "reasoning": "WAF alerts need verification of success vs probe; containment is IP/app control and fixing the vulnerable input."
+  },
+  {
+    "playbook_id": "PB-ID-THEFT",
+    "name": "Identity Attacks (PtH / PtT / Skeleton Key / Group Add)",
+    "applies_to": [
+      "Pass-the-Hash",
+      "Pass-the-Ticket",
+      "Skeleton Key Attack",
+      "Group Membership Modification (Privilege Add)",
+      "Mailbox Takeover / Account Compromise"
+    ],
+    "steps": [
+      "Disable or reset the implicated identity; revoke tickets/sessions",
+      "Isolate involved endpoints if hash/ticket theft originated there",
+      "Audit privileged group changes and undo unauthorized adds",
+      "Review DC/identity logs for further ticket anomalies",
+      "Credential reset for high-risk accounts if domain-level suspected",
+      "Escalate to identity/IR lead for confirmed domain compromise patterns"
+    ],
+    "reasoning": "Credential theft techniques enable silent privilege use; invalidate credentials and audit privileged changes quickly."
+  },
+  {
+    "playbook_id": "PB-EXFIL",
+    "name": "Data Exfiltration (Mailbox Forward / Mass Download)",
+    "applies_to": [
+      "Mailbox Auto-Forward Exfiltration",
+      "Mass File Download (SharePoint/OneDrive)",
+      "Email-Based Exfiltration"
+    ],
+    "steps": [
+      "Disable suspicious inbox rules and external forwarding",
+      "Revoke user sessions and reset password",
+      "Identify volume and sensitivity of data accessed or sent",
+      "Block external sharing targets if still active",
+      "Notify data owner / DLP process if sensitive content involved",
+      "Retain mailbox and audit logs for investigation"
+    ],
+    "reasoning": "Forwarding rules and mass download often indicate account abuse; cut egress and assess data impact."
+  },
+  {
+    "playbook_id": "PB-TAMP-RECON",
+    "name": "Tampering / Defense Evasion / Recon",
+    "applies_to": [
+      "Log Clearing / Tampering",
+      "AV/EDR Tampering",
+      "Shadow Copy Deletion (VSSAdmin)",
+      "Port Scanning / Network Reconnaissance",
+      "UAC Bypass"
+    ],
+    "steps": [
+      "Treat defense-evasion signals as high priority; isolate host if confirmed",
+      "Verify EDR/AV health and re-deploy agent if tampered",
+      "Preserve remaining logs; note what was cleared",
+      "For port scans: identify source, block if external, baseline if internal IT",
+      "Hunt for preceding access and following payload activity",
+      "Escalate if shadow copy deletion coincides with encryption alerts"
+    ],
+    "reasoning": "Log/AV tampering and VSS deletion often precede ransomware; recon may be IT or attacker\u2014context decides urgency."
+  },
+  {
+    "playbook_id": "PB-VPN-SESSION",
+    "name": "VPN Compromise / Session Hijacking",
+    "applies_to": [
+      "VPN Compromise",
+      "Session Hijacking / Cookie Theft"
+    ],
+    "steps": [
+      "Terminate active VPN/session tokens for the user",
+      "Reset credentials and require re-authentication with MFA",
+      "Review source IP/geo and device posture for the session",
+      "Check for follow-on access to internal apps",
+      "Block suspicious source IPs if external",
+      "Confirm with user whether activity was legitimate"
+    ],
+    "reasoning": "Compromised VPN or stolen session cookies grant internal access without a new password prompt; kill sessions first."
+  }
+]

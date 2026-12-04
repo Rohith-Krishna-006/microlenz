@@ -1,0 +1,64 @@
+﻿name: MicrolenZ CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend-validation:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Validate authentication backend
+        run: python -m compileall -q signin/api
+
+      - name: Validate SOC backend
+        run: python -m compileall -q soc/backend
+
+  signin-build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install dependencies
+        working-directory: signin/web
+        run: npm ci
+
+      - name: Build sign-in frontend
+        working-directory: signin/web
+        run: npm run build
+
+  analyst-build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install dependencies
+        working-directory: soc/frontend
+        run: npm ci
+
+      - name: Build analyst frontend
+        working-directory: soc/frontend/apps/analyst
+        run: npm run build

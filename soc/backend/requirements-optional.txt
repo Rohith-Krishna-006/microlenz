@@ -1,0 +1,2 @@
+# Only needed with EMBEDDINGS_ENABLED=true (semantic search on top of BM25). Large download (PyTorch).
+sentence-transformers==6.3.0

@@ -1,0 +1,16 @@
+{
+  "title": "Impossible Travel Activity Detected",
+  "severity": "Low",
+  "product": "RAPID7_INSIGHTIDR",
+  "alert_category": "CredentialAccess",
+  "mitre_techniques": "T1078",
+  "description": "User a.khan@helios-bank.com signed in from Bengaluru and 3 hours later from Singapore via the corporate VPN. MFA satisfied; the user is on an approved business trip.",
+  "affected_user": "a.khan@helios-bank.com",
+  "source_ip": "103.21.244.10",
+  "client": "Helios Bank",
+  "ip_reputation_score": 0,
+  "ip_is_anonymizer": 0,
+  "ip_seen_before_for_user": 1,
+  "user_travels_for_work": 1,
+  "post_activity_suspicious": 0
+}

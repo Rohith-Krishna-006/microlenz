@@ -1,0 +1,174 @@
+{
+  "best_model": "XGBoost",
+  "best_by_cv_f1": "XGBoost",
+  "weights": {
+    "recall_tp": 0.3,
+    "precision_tp": 0.2,
+    "roc_auc": 0.2,
+    "pr_auc": 0.15,
+    "mcc": 0.15
+  },
+  "thresholds": {
+    "true_positive": 0.7,
+    "false_positive": 0.3
+  },
+  "test_metrics": {
+    "accuracy": 0.8326315789473684,
+    "precision_tp": 0.8253968253968254,
+    "recall_tp": 0.7703703703703704,
+    "f1_tp": 0.7969348659003831,
+    "f2_tp": 0.7807807807807807,
+    "specificity": 0.8788990825688073,
+    "roc_auc": 0.8936550005663155,
+    "pr_auc": 0.8671343502267527,
+    "mcc": 0.6560045006382998,
+    "log_loss": 0.4062601625919342,
+    "brier": 0.12564708292484283,
+    "TP": 624.0,
+    "FP": 132.0,
+    "TN": 958.0,
+    "FN": 186.0,
+    "composite_score": 0.8033923039334971,
+    "triage_coverage": 0.81,
+    "triage_accuracy_on_auto": 0.8797920727745289,
+    "triage_missed_tp_rate": 0.12962962962962962,
+    "cv_f1_mean": 0.6498678119426525,
+    "cv_f1_std": 0.09562996394235534,
+    "cv_auc_mean": 0.8048120626467906,
+    "cv_auc_std": 0.050392092609656505,
+    "train_seconds": 1.852663278579712
+  },
+  "raw_alert_test_metrics": {
+    "roc_auc": 0.7922233548533244,
+    "recall_tp": 0.5925925925925926,
+    "precision_tp": 0.718562874251497,
+    "f1_tp": 0.6495263870094723,
+    "triage_coverage": 0.5394736842105263,
+    "triage_accuracy_on_auto": 0.8273170731707317,
+    "triage_missed_tp_rate": 0.15432098765432098
+  },
+  "raw_alert_by_title": {
+    "A potentially malicious URL click was detected": {
+      "alerts": 97,
+      "true_tp_rate": 0.5876288659793815,
+      "mean_p_tp": 0.5596261620521545,
+      "share_of_true_tps_called_TP": 0.21052631578947367
+    },
+    "Calendar / Meeting Invite Phishing": {
+      "alerts": 90,
+      "true_tp_rate": 0.3888888888888889,
+      "mean_p_tp": 0.5216184854507446,
+      "share_of_true_tps_called_TP": 0.8571428571428571
+    },
+    "Click-Jacking / UI Redress": {
+      "alerts": 88,
+      "true_tp_rate": 0.2840909090909091,
+      "mean_p_tp": 0.25918594002723694,
+      "share_of_true_tps_called_TP": 0.2
+    },
+    "Credential Phishing": {
+      "alerts": 76,
+      "true_tp_rate": 0.6447368421052632,
+      "mean_p_tp": 0.6703231930732727,
+      "share_of_true_tps_called_TP": 0.7755102040816326
+    },
+    "DNS / Subdomain Enumeration": {
+      "alerts": 100,
+      "true_tp_rate": 0.32,
+      "mean_p_tp": 0.3473019301891327,
+      "share_of_true_tps_called_TP": 0.03125
+    },
+    "Database Mass Export": {
+      "alerts": 88,
+      "true_tp_rate": 0.4090909090909091,
+      "mean_p_tp": 0.40248429775238037,
+      "share_of_true_tps_called_TP": 0.0
+    },
+    "Email Spoofing": {
+      "alerts": 75,
+      "true_tp_rate": 0.48,
+      "mean_p_tp": 0.4638630151748657,
+      "share_of_true_tps_called_TP": 0.3333333333333333
+    },
+    "Impossible travel activity detected": {
+      "alerts": 85,
+      "true_tp_rate": 0.38823529411764707,
+      "mean_p_tp": 0.34316134452819824,
+      "share_of_true_tps_called_TP": 0.0
+    },
+    "Malicious file detected in email attachment": {
+      "alerts": 95,
+      "true_tp_rate": 0.5368421052631579,
+      "mean_p_tp": 0.5913864970207214,
+      "share_of_true_tps_called_TP": 0.45098039215686275
+    },
+    "Malware detected and blocked on endpoint": {
+      "alerts": 87,
+      "true_tp_rate": 0.45977011494252873,
+      "mean_p_tp": 0.43808794021606445,
+      "share_of_true_tps_called_TP": 0.05
+    },
+    "Mobile Malware (Android/iOS)": {
+      "alerts": 86,
+      "true_tp_rate": 0.6046511627906976,
+      "mean_p_tp": 0.554146409034729,
+      "share_of_true_tps_called_TP": 0.19230769230769232
+    },
+    "Open Redirect": {
+      "alerts": 95,
+      "true_tp_rate": 0.25263157894736843,
+      "mean_p_tp": 0.25770920515060425,
+      "share_of_true_tps_called_TP": 0.041666666666666664
+    },
+    "Print-Based Exfiltration": {
+      "alerts": 90,
+      "true_tp_rate": 0.2222222222222222,
+      "mean_p_tp": 0.20366185903549194,
+      "share_of_true_tps_called_TP": 0.0
+    },
+    "Quantum 'Harvest Now, Decrypt Later'": {
+      "alerts": 98,
+      "true_tp_rate": 0.17346938775510204,
+      "mean_p_tp": 0.18388545513153076,
+      "share_of_true_tps_called_TP": 0.0
+    },
+    "Remote File Inclusion (RFI)": {
+      "alerts": 87,
+      "true_tp_rate": 0.5057471264367817,
+      "mean_p_tp": 0.4874841868877411,
+      "share_of_true_tps_called_TP": 0.38636363636363635
+    },
+    "Service Account Token Abuse (K8s/Cloud)": {
+      "alerts": 84,
+      "true_tp_rate": 0.4880952380952381,
+      "mean_p_tp": 0.48270633816719055,
+      "share_of_true_tps_called_TP": 0.0
+    },
+    "Suspicious inbox forwarding rule created": {
+      "alerts": 79,
+      "true_tp_rate": 0.5063291139240507,
+      "mean_p_tp": 0.47134751081466675,
+      "share_of_true_tps_called_TP": 0.1
+    },
+    "Suspicious login detected": {
+      "alerts": 400,
+      "true_tp_rate": 0.445,
+      "mean_p_tp": 0.3971807360649109,
+      "share_of_true_tps_called_TP": 0.5786516853932584
+    }
+  },
+  "training": {
+    "enrich_dropout": 0.4,
+    "n_train": 7600,
+    "n_test": 1900,
+    "library_versions": {
+      "python": "3.12.3",
+      "pandas": "3.0.6",
+      "numpy": "2.5.4",
+      "scikit_learn": "1.9.1",
+      "xgboost": "3.4.1",
+      "joblib": "1.6.0",
+      "catboost": "1.2.10"
+    }
+  }
+}

@@ -1,0 +1,475 @@
+{
+  "document_metadata": {
+    "document_id": "SOC-KB-001",
+    "title": "Security Operations Center (SOC) Knowledge Base and Incident Response Playbooks",
+    "version": "1.0",
+    "document_type": "training_and_RAG_test_data",
+    "created_for": "Testing retrieval-augmented generation (RAG) over SOC procedures",
+    "data_classification": "Synthetic training content; no real customer data",
+    "last_reviewed": "2026-10-09",
+    "important_note": "This is a sample knowledge document. Adapt procedures to your organization's approved policies, tools, legal obligations, and incident-response plan."
+  },
+  "soc_overview": {
+    "definition": "A Security Operations Center (SOC) monitors, detects, investigates, and coordinates responses to cybersecurity threats affecting an organization.",
+    "primary_objectives": [
+      "Monitor security telemetry from endpoints, identity systems, cloud services, email, applications, and network devices.",
+      "Triage alerts to determine whether they indicate benign activity, suspicious activity, or a confirmed security incident.",
+      "Investigate incidents using relevant logs and contextual evidence.",
+      "Coordinate containment, eradication, recovery, and lessons learned with authorized teams.",
+      "Document decisions, evidence, timelines, and escalation actions."
+    ],
+    "common_roles": [
+      {
+        "role": "Tier 1 Analyst",
+        "responsibilities": [
+          "Review incoming alerts",
+          "Validate alert context",
+          "Collect initial evidence",
+          "Close known benign alerts with justification",
+          "Escalate suspicious or high-impact activity"
+        ]
+      },
+      {
+        "role": "Tier 2 Analyst",
+        "responsibilities": [
+          "Perform deeper investigation",
+          "Correlate events across data sources",
+          "Assess scope and impact",
+          "Recommend containment",
+          "Coordinate with incident responders"
+        ]
+      },
+      {
+        "role": "Incident Response Lead",
+        "responsibilities": [
+          "Coordinate response priorities",
+          "Approve or delegate high-impact response actions",
+          "Maintain incident timeline",
+          "Coordinate stakeholder communication",
+          "Lead post-incident review"
+        ]
+      }
+    ],
+    "standard_alert_triage": [
+      "Read the alert title, description, severity, detection rule, and timestamp.",
+      "Identify affected user accounts, endpoints, IP addresses, applications, and business services.",
+      "Review supporting telemetry and compare activity with the user's or system's normal baseline.",
+      "Check whether related alerts occurred before or after the detection.",
+      "Determine whether evidence supports benign activity, suspicious activity, or a confirmed incident.",
+      "Record findings, evidence sources, confidence, and the reason for the disposition.",
+      "Escalate according to severity, business impact, and the organization's incident-response policy."
+    ]
+  },
+  "severity_model": [
+    {
+      "severity": "Critical",
+      "criteria": "Credible evidence of widespread compromise, active ransomware, privileged-account compromise with significant impact, or confirmed high-impact data exfiltration.",
+      "response_guidance": "Immediately notify the incident-response lead and follow the organization's emergency escalation procedure."
+    },
+    {
+      "severity": "High",
+      "criteria": "Strong evidence of account compromise, malware execution, lateral movement, or unauthorized access to sensitive systems.",
+      "response_guidance": "Prioritize investigation and promptly escalate to Tier 2 or incident response."
+    },
+    {
+      "severity": "Medium",
+      "criteria": "Suspicious behavior requiring investigation but with limited or unconfirmed impact.",
+      "response_guidance": "Investigate within the assigned service target, enrich evidence, and escalate if risk increases."
+    },
+    {
+      "severity": "Low",
+      "criteria": "Low-impact anomaly or event with limited indicators of malicious activity.",
+      "response_guidance": "Validate context, document findings, and close or monitor according to policy."
+    }
+  ],
+  "playbooks": [
+    {
+      "playbook_id": "PB-001",
+      "name": "Impossible Travel Sign-in",
+      "category": "Identity Security",
+      "purpose": "Investigate sign-ins that appear to originate from geographically distant locations within an implausibly short period.",
+      "potential_mitre_attack_mapping": [
+        "T1078 - Valid Accounts"
+      ],
+      "data_sources": [
+        "Identity provider sign-in logs",
+        "MFA logs",
+        "VPN logs",
+        "Device inventory",
+        "User travel or access context"
+      ],
+      "triage_steps": [
+        "Record the account, source IP addresses, timestamps, locations, device identifiers, and authentication result.",
+        "Compare the sign-ins with the user's normal access pattern and known VPN or corporate egress locations.",
+        "Review MFA outcomes, authentication method, device compliance, and risk signals.",
+        "Look for nearby failed sign-ins, unfamiliar devices, mailbox changes, privilege changes, or other suspicious activity.",
+        "Contact the user or account owner through an approved channel when appropriate.",
+        "Decide whether the alert is explained by VPN routing, shared egress, travel, or evidence of account misuse."
+      ],
+      "containment_and_escalation": [
+        "If compromise is supported by evidence, follow approved procedures to revoke sessions, reset credentials, and require appropriate MFA re-registration.",
+        "Escalate immediately if the account is privileged or related suspicious activity affects sensitive systems.",
+        "Preserve sign-in and identity audit records for the investigation."
+      ],
+      "closure_criteria": "Close as benign only when a documented explanation is supported by evidence. Otherwise keep the case open or escalate it.",
+      "sample_question": "What are the investigation steps for an impossible travel alert?"
+    },
+    {
+      "playbook_id": "PB-002",
+      "name": "Suspicious Inbox Forwarding Rule",
+      "category": "Email Security",
+      "purpose": "Determine whether a newly created or modified mail rule is forwarding messages without authorization.",
+      "potential_mitre_attack_mapping": [
+        "T1114.003 - Email Forwarding Rule"
+      ],
+      "data_sources": [
+        "Mailbox audit logs",
+        "Email administration audit logs",
+        "Identity sign-in logs",
+        "Message trace",
+        "User confirmation"
+      ],
+      "triage_steps": [
+        "Identify the mailbox, rule name, creation time, rule creator, forwarding destination, and affected message types.",
+        "Review mailbox audit events and administrative activity around the rule creation time.",
+        "Check whether the destination is external, unfamiliar, or inconsistent with approved business processes.",
+        "Correlate with unusual sign-ins, MFA changes, suspicious OAuth grants, or other mailbox modifications.",
+        "Confirm whether the user or administrator authorized the rule using an approved communication channel.",
+        "Assess whether messages may have been exposed and document the evidence."
+      ],
+      "containment_and_escalation": [
+        "If unauthorized, disable or remove the rule according to approved procedures and preserve its configuration and audit evidence.",
+        "Investigate possible account compromise and follow identity containment procedures when justified.",
+        "Escalate suspected exposure of sensitive information to the incident-response and privacy teams as required."
+      ],
+      "closure_criteria": "Record whether the rule was authorized, what messages may have been affected, the action taken, and any remaining uncertainty.",
+      "sample_question": "What should I check when a suspicious inbox forwarding rule is created?"
+    },
+    {
+      "playbook_id": "PB-003",
+      "name": "Repeated Failed Logins or Brute-Force Pattern",
+      "category": "Identity Security",
+      "purpose": "Investigate repeated authentication failures that may indicate password guessing, password spraying, or misconfigured software.",
+      "potential_mitre_attack_mapping": [
+        "T1110 - Brute Force"
+      ],
+      "data_sources": [
+        "Identity provider logs",
+        "Windows security logs",
+        "VPN authentication logs",
+        "Firewall logs",
+        "Endpoint telemetry"
+      ],
+      "triage_steps": [
+        "Identify targeted accounts, source IP addresses, time range, failure count, and authentication protocol.",
+        "Determine whether attempts target one account or many accounts with a small number of passwords.",
+        "Check whether any attempts succeeded after the failures and review the source device and location.",
+        "Compare activity with expected service accounts, scheduled jobs, and known scanners.",
+        "Check for MFA fatigue, password reset activity, account lockouts, and follow-on actions.",
+        "Document whether the activity is likely malicious, expected, or inconclusive."
+      ],
+      "containment_and_escalation": [
+        "Apply rate limiting, account protection, IP controls, or credential resets only through approved procedures and with appropriate context.",
+        "Escalate immediately if a privileged account has a suspicious successful sign-in.",
+        "Avoid blocking shared or business-critical infrastructure without validating potential operational impact."
+      ],
+      "closure_criteria": "The case should include affected accounts, source patterns, whether authentication succeeded, and the rationale for closure or escalation.",
+      "sample_question": "How should a SOC analyst investigate repeated failed logins?"
+    },
+    {
+      "playbook_id": "PB-004",
+      "name": "Suspicious PowerShell or Script Execution",
+      "category": "Endpoint Security",
+      "purpose": "Assess potentially malicious script execution, including encoded commands, unexpected download behavior, or suspicious parent-child processes.",
+      "potential_mitre_attack_mapping": [
+        "T1059.001 - PowerShell",
+        "T1027 - Obfuscated Files or Information"
+      ],
+      "data_sources": [
+        "Endpoint detection and response (EDR)",
+        "PowerShell operational logs",
+        "Process creation telemetry",
+        "DNS and proxy logs",
+        "File reputation and hash records"
+      ],
+      "triage_steps": [
+        "Capture the host, user, process name, parent process, command-line metadata, timestamp, and detection rule.",
+        "Review the process tree and determine which application or user action launched the script.",
+        "Check script-block logs and related network connections when available.",
+        "Look for unexpected persistence, credential access, discovery commands, or follow-on process activity.",
+        "Compare the activity with approved administration scripts and known software deployment tools.",
+        "Preserve relevant endpoint and network evidence before taking disruptive action when feasible."
+      ],
+      "containment_and_escalation": [
+        "If malicious execution is strongly supported, coordinate host isolation and account containment through authorized responders.",
+        "Do not execute suspicious files or commands merely to test them on a production endpoint.",
+        "Escalate if there is evidence of credential theft, lateral movement, or execution on a critical server."
+      ],
+      "closure_criteria": "Document the process chain, supporting evidence, business context, disposition, and any containment performed.",
+      "sample_question": "What evidence should I inspect for suspicious PowerShell execution?"
+    },
+    {
+      "playbook_id": "PB-005",
+      "name": "Potential Credential Dumping",
+      "category": "Endpoint Security",
+      "purpose": "Investigate activity that may indicate an attempt to access credentials from LSASS or another credential store.",
+      "potential_mitre_attack_mapping": [
+        "T1003.001 - LSASS Memory"
+      ],
+      "data_sources": [
+        "EDR alerts",
+        "Process access telemetry",
+        "Windows security logs",
+        "Endpoint memory protection events",
+        "Identity logs"
+      ],
+      "triage_steps": [
+        "Identify the host, user, process requesting access, target process, timestamp, and detection details.",
+        "Verify the executable path, signer, hash, parent process, and whether the process is an approved security or administration tool.",
+        "Review process-access events and nearby suspicious process creation or privilege escalation.",
+        "Check for subsequent unusual authentication, new sessions, or access from other hosts.",
+        "Determine whether the behavior is authorized, suspicious, or confirmed malicious based on corroborating evidence."
+      ],
+      "containment_and_escalation": [
+        "Treat credible credential theft evidence as high priority and escalate under the organization's incident procedure.",
+        "Coordinate host isolation and credential/session protection with authorized responders.",
+        "Preserve endpoint telemetry and relevant identity logs."
+      ],
+      "closure_criteria": "Do not label an event benign solely because a process is signed; verify its purpose, context, and behavior.",
+      "sample_question": "What does an LSASS credential dumping alert mean and what should be checked?"
+    },
+    {
+      "playbook_id": "PB-006",
+      "name": "Possible Data Exfiltration",
+      "category": "Network and Data Security",
+      "purpose": "Investigate unusual outbound transfers or access patterns that may indicate unauthorized movement of data outside the organization.",
+      "potential_mitre_attack_mapping": [
+        "T1041 - Exfiltration Over C2 Channel",
+        "T1567 - Exfiltration Over Web Service"
+      ],
+      "data_sources": [
+        "Proxy logs",
+        "Firewall and network flow logs",
+        "Cloud audit logs",
+        "DLP alerts",
+        "Endpoint telemetry",
+        "Data access audit logs"
+      ],
+      "triage_steps": [
+        "Record source host, user, destination, time window, protocol, transfer volume, and alert threshold.",
+        "Compare the transfer with the host's normal behavior, business schedule, and approved data-transfer services.",
+        "Identify the data repository or application accessed and determine the sensitivity of the data involved.",
+        "Correlate with unusual authentication, bulk downloads, archive creation, new tools, or suspicious endpoint activity.",
+        "Validate whether the destination and transfer were approved by the data owner.",
+        "Estimate scope using available logs and record gaps in visibility."
+      ],
+      "containment_and_escalation": [
+        "Escalate confirmed or strongly suspected sensitive-data exposure promptly to incident response and the appropriate privacy or legal contact.",
+        "Use approved controls to stop ongoing unauthorized transfers while considering business impact.",
+        "Preserve relevant logs and evidence, and follow retention and chain-of-custody requirements."
+      ],
+      "closure_criteria": "Document the evidence for transfer volume, destination, data sensitivity, authorization status, and estimated impact.",
+      "sample_question": "How should a SOC investigate unusual outbound data transfers?"
+    },
+    {
+      "playbook_id": "PB-007",
+      "name": "Malware Detection on an Endpoint",
+      "category": "Endpoint Security",
+      "purpose": "Validate an endpoint malware alert and coordinate safe containment and recovery.",
+      "potential_mitre_attack_mapping": [
+        "T1204 - User Execution",
+        "T1055 - Process Injection",
+        "T1547 - Boot or Logon Autostart Execution"
+      ],
+      "data_sources": [
+        "EDR or antivirus alert",
+        "File hash and reputation data",
+        "Process tree",
+        "Email security logs",
+        "DNS and proxy logs"
+      ],
+      "triage_steps": [
+        "Identify the endpoint, logged-on user, detection time, file path, hash, detection name, and action already taken by security tooling.",
+        "Review file origin, parent process, prevalence, signature, and related alerts.",
+        "Check whether the file was quarantined and whether it executed before detection.",
+        "Inspect related network activity, persistence indicators, and signs of spread to other endpoints.",
+        "Determine whether the alert is confirmed malicious, a false positive, or inconclusive."
+      ],
+      "containment_and_escalation": [
+        "Follow EDR and incident-response procedures for isolation, quarantine, and evidence preservation.",
+        "Escalate when malware is active, spreading, or associated with credential theft or business-critical systems.",
+        "Restore systems only after authorized responders confirm that recovery requirements have been met."
+      ],
+      "closure_criteria": "Record detection details, execution status, containment actions, scope, and recovery or monitoring requirements.",
+      "sample_question": "What should an analyst do after a malware detection?"
+    }
+  ],
+  "incident_documentation_template": {
+    "required_fields": [
+      "incident_id",
+      "alert_name",
+      "severity",
+      "status",
+      "detected_at_utc",
+      "affected_assets",
+      "affected_accounts",
+      "summary",
+      "evidence_sources",
+      "timeline",
+      "investigation_findings",
+      "mitre_attack_mapping",
+      "containment_actions",
+      "escalation_details",
+      "business_impact",
+      "closure_reason",
+      "analyst"
+    ],
+    "documentation_guidance": [
+      "Separate observed facts from assumptions and hypotheses.",
+      "Include timestamps and time zones where available.",
+      "Record the source of each important finding.",
+      "Document actions taken, the person or team authorizing them, and the outcome.",
+      "Do not place passwords, access tokens, or unnecessary personal information in incident notes.",
+      "If evidence is missing, state that it was unavailable instead of guessing."
+    ]
+  },
+  "synthetic_incident_examples": [
+    {
+      "incident_id": "DEMO-CASE-1001",
+      "alert_name": "Impossible Travel Sign-in",
+      "severity": "High",
+      "status": "Investigating",
+      "summary": "A test account had successful sign-ins from two distant regions within a short interval. VPN routing has not yet been ruled out.",
+      "observed_evidence": [
+        "Two successful sign-ins were recorded within 25 minutes.",
+        "The second sign-in used a device not previously associated with the account.",
+        "MFA was completed, but the available sample data does not establish who approved it."
+      ],
+      "root_cause": "Unknown; investigation remains open.",
+      "recommended_next_step": "Review identity risk events, validate the user's activity through an approved channel, and inspect nearby account changes.",
+      "is_synthetic": true
+    },
+    {
+      "incident_id": "DEMO-CASE-1002",
+      "alert_name": "Suspicious Inbox Forwarding Rule",
+      "severity": "Medium",
+      "status": "Closed - Benign in this example",
+      "summary": "A mailbox forwarding rule was created during an approved migration window.",
+      "observed_evidence": [
+        "The change was recorded in mailbox audit logs.",
+        "The destination matched the migration plan.",
+        "The change was confirmed by the authorized messaging administrator."
+      ],
+      "root_cause": "Approved mailbox migration activity triggered the detection.",
+      "recommended_next_step": "Retain the audit evidence and tune the detection only if the approved change pattern can be distinguished safely from suspicious behavior.",
+      "is_synthetic": true
+    },
+    {
+      "incident_id": "DEMO-CASE-1003",
+      "alert_name": "Possible Data Exfiltration",
+      "severity": "High",
+      "status": "Escalated",
+      "summary": "An endpoint generated an unusually large outbound transfer to an unrecognized external service.",
+      "observed_evidence": [
+        "Outbound volume exceeded the configured baseline.",
+        "The destination was not found in the approved transfer-service list.",
+        "Available logs do not identify the exact files transferred."
+      ],
+      "root_cause": "Not confirmed; possible unauthorized transfer requires further investigation.",
+      "recommended_next_step": "Correlate endpoint, proxy, cloud, and data-access logs; notify the incident-response lead; preserve evidence.",
+      "is_synthetic": true
+    }
+  ],
+  "rag_test_questions": [
+    {
+      "question": "What are the investigation steps for an impossible travel alert?",
+      "expected_topics": [
+        "identity sign-in logs",
+        "MFA",
+        "VPN context",
+        "device familiarity",
+        "correlation",
+        "approved containment"
+      ]
+    },
+    {
+      "question": "What should I check when a suspicious inbox forwarding rule is created?",
+      "expected_topics": [
+        "rule creator",
+        "forwarding destination",
+        "mailbox audit logs",
+        "unusual sign-ins",
+        "message exposure",
+        "disable unauthorized rule"
+      ]
+    },
+    {
+      "question": "Which MITRE ATT&CK technique is associated with LSASS credential dumping?",
+      "expected_topics": [
+        "T1003.001",
+        "LSASS Memory"
+      ]
+    },
+    {
+      "question": "What evidence should be collected for possible data exfiltration?",
+      "expected_topics": [
+        "source host",
+        "destination",
+        "transfer volume",
+        "data sensitivity",
+        "proxy logs",
+        "network logs",
+        "authorization"
+      ]
+    },
+    {
+      "question": "How was DEMO-CASE-1002 resolved and what was the root cause?",
+      "expected_topics": [
+        "closed as benign in the synthetic example",
+        "approved mailbox migration",
+        "audit logs",
+        "administrator confirmation"
+      ]
+    },
+    {
+      "question": "What should an analyst do if a privileged account has suspicious successful sign-ins after repeated failures?",
+      "expected_topics": [
+        "high priority",
+        "identity investigation",
+        "correlation",
+        "escalation",
+        "approved containment"
+      ]
+    },
+    {
+      "question": "What information should be included in an incident report?",
+      "expected_topics": [
+        "incident ID",
+        "severity",
+        "timestamps",
+        "affected assets",
+        "evidence",
+        "timeline",
+        "actions",
+        "closure reason"
+      ]
+    }
+  ],
+  "references_for_further_validation": [
+    {
+      "title": "UK National Cyber Security Centre - Building a Security Operations Centre",
+      "url": "https://www.ncsc.gov.uk/collection/building-a-security-operations-centre",
+      "purpose": "General SOC operating model, detection, triage, and incident management guidance"
+    },
+    {
+      "title": "MITRE ATT&CK",
+      "url": "https://attack.mitre.org/",
+      "purpose": "Validate tactic and technique names and identifiers"
+    },
+    {
+      "title": "Microsoft Learn - Incident response overview",
+      "url": "https://learn.microsoft.com/en-us/security/operations/incident-response-overview",
+      "purpose": "General incident response planning and coordination"
+    }
+  ]
+}

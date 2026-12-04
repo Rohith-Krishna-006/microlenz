@@ -1,0 +1,54 @@
+﻿# Secrets
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+credentials.json
+secrets.json
+*.bak
+*.bak.*
+*.backup
+
+# Private configurations
+**/config/clients.yml
+**/config/analysts.yml
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node
+node_modules/
+dist/
+.cache/
+.vite/
+
+# Local data
+*.db
+*.sqlite
+*.sqlite3
+*.log
+logs/
+**/data/replay/
+**/data/processed/
+
+# Archives
+*.zip
+*.tar.gz
+
+# IDE
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# RAG datasets - transferred separately
+**/vendor/hybrid_rag/documents/*.csv
+**/vendor/hybrid_rag/documents/*.xlsx
+**/vendor/hybrid_rag/documents/*.pdf
+

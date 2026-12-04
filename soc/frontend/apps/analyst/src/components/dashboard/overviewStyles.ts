@@ -1,0 +1,15 @@
+export const overviewStyles = {
+  card: "_card_jyrxz_1",
+  header: "_header_jyrxz_12",
+  heading: "_heading_jyrxz_13",
+  actions: "_actions_jyrxz_14",
+  live: "_live_jyrxz_15",
+  toggle: "_toggle_jyrxz_15",
+  dot: "_dot_jyrxz_19",
+  summary: "_summary_jyrxz_21",
+  updateHeading: "_updateHeading_jyrxz_22",
+  feed: "_feed_jyrxz_23",
+  readout: "_readout_jyrxz_24",
+  cursor: "_cursor_jyrxz_25",
+  srOnly: "_srOnly_jyrxz_26",
+};

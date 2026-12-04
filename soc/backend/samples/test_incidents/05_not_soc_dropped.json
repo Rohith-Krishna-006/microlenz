@@ -1,0 +1,8 @@
+{
+  "title": "Printer tray 2 out of paper",
+  "severity": "Low",
+  "product": "RAPID7_INSIGHTIDR",
+  "alert_category": "Facilities",
+  "description": "Printer PRN-3F-01 on the third floor reports tray 2 is empty. Please refill A4 paper.",
+  "client": "Helios Bank"
+}

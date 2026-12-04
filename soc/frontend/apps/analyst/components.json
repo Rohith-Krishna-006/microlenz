@@ -1,0 +1,15 @@
+{
+  "$schema": "https://ui.shadcn.com/schema.json",
+  "style": "new-york",
+  "rsc": false,
+  "tsx": true,
+  "tailwind": { "config": "", "css": "../../packages/ui/src/styles.css", "baseColor": "neutral", "cssVariables": true, "prefix": "" },
+  "iconLibrary": "lucide",
+  "aliases": {
+    "components": "@microlenz/ui/components",
+    "ui": "@microlenz/ui/components",
+    "utils": "@microlenz/ui/lib/utils",
+    "lib": "@microlenz/ui/lib",
+    "hooks": "@/hooks"
+  }
+}

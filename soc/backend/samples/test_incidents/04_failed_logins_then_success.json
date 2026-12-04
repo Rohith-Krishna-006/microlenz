@@ -1,0 +1,12 @@
+{
+  "title": "Multiple failed logins followed by a successful login",
+  "severity": "High",
+  "product": "RAPID7_INSIGHTIDR",
+  "alert_category": "CredentialAccess",
+  "mitre_techniques": "T1110",
+  "description": "34 failed logins for svc_backup@ameri.in from 203.0.113.77 within 5 minutes, then a successful sign-in on SRV-AMR-DB01.",
+  "affected_user": "svc_backup@ameri.in",
+  "affected_device": "SRV-AMR-DB01",
+  "source_ip": "203.0.113.77",
+  "client": "Ameri Corp"
+}

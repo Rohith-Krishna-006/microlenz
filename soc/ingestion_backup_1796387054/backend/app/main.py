@@ -1,0 +1,55 @@
+"""MicrolenZ SOC API (FastAPI)."""
+from __future__ import annotations
+
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.v1.routes import router
+from app.core.config import get_settings
+from app.db.base import get_stores
+from app.pipeline import classifier, retrieval
+from app.pipeline.orchestrator import run_poller, seed_knowledge_if_empty
+from app.pipeline.sources.rapid7 import build_source
+from app.services import overview
+from app.services.live import get_bus
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("microlenz")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    s = get_settings()
+    stores = get_stores()
+    if s.storage_backend == "sqlite":
+        await stores.create_all()  # Supabase/PostgreSQL: run `alembic upgrade head` instead
+    await seed_knowledge_if_empty()
+    await asyncio.to_thread(classifier.warm_up)
+    await asyncio.to_thread(retrieval.document_index)
+    tasks: list[asyncio.Task] = []
+    if s.run_pipeline_worker:
+        tasks.append(asyncio.create_task(run_poller(build_source()), name="source-poller"))
+        tasks.append(asyncio.create_task(overview.run_scheduler(), name="overview-scheduler"))
+    log.info("MicrolenZ API ready (storage=%s, source=%s, llm=%s)", s.storage_backend, s.source, s.llm_provider)
+    yield
+    for t in tasks:
+        t.cancel()
+    await get_bus().close()
+    await stores.dispose()
+
+
+def create_app() -> FastAPI:
+    s = get_settings()
+    app = FastAPI(title=s.app_name, version="1.0.0", lifespan=lifespan,
+                  openapi_url=f"{s.api_prefix}/openapi.json", docs_url=f"{s.api_prefix}/docs")
+    app.add_middleware(CORSMiddleware, allow_origins=s.cors_origins, allow_credentials=True,
+                       allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
+    app.include_router(router, prefix=s.api_prefix)
+    return app
+
+
+app = create_app()
