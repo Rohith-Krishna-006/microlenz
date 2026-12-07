@@ -56,7 +56,7 @@ def build_external_prompt(incident, ml, context):
 
     techniques = sorted({
         t for t in re.findall(
-            r"\\bT[0-9]{4}\\b",
+            r"\bT[0-9]{4}\b",
             str(incident.get("mitre_techniques") or "").upper()
         )
         if t in TECHNIQUES
