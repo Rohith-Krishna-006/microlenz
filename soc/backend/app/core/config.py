@@ -61,7 +61,11 @@ class Settings(BaseSettings):
     dev_user_roles: list[str] = ["SOC.Analyst"]
 
     # ---- LLM (local Ollama now; hosted model with an API key later) ---------
-    llm_provider: Literal["ollama", "mock"] = "ollama"
+    llm_provider: Literal["ollama", "mock", "anthropic"] = "ollama"
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-sonnet-5-5"
+    anthropic_max_tokens: int = 4096
+    anthropic_external_enabled: bool = False
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2:3b"
     overview_llm_model: str = "llama3.2:3b"

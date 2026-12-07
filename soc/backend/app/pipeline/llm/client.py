@@ -67,6 +67,107 @@ class OllamaClient:
                         body.get("prompt_eval_count", 0), body.get("eval_count", 0))
 
 
+
+class AnthropicClient:
+    """Claude API provider; external transmission disabled by default."""
+
+    def __init__(self, model: str | None = None) -> None:
+        s = get_settings()
+        self.key = s.anthropic_api_key
+        self.model = s.anthropic_model
+        self.timeout = min(s.llm_timeout_seconds, 120)
+        self.max_tokens = s.anthropic_max_tokens
+
+        if not s.anthropic_external_enabled:
+            raise LlmError("External LLM transmission is disabled")
+
+        if not self.key or not self.model:
+            raise LlmError("Anthropic configuration incomplete")
+
+    async def chat_json(self, system: str, user: str) -> LlmReply:
+        import asyncio
+        import random
+        from app.pipeline.llm import guard
+
+        # Additional provider-boundary validation.
+        guard.check_prompt(system + "\n" + user, [])
+
+        # Initial integration permits only a fixed synthetic test.
+        if system != "Return only a valid JSON object." or user != 'Return {"status":"MICROLENZ_AI_READY"}':
+            raise LlmError("Live external prompts are blocked pending privacy approval")
+
+        payload = {
+            "model": self.model,
+            "system": system,
+            "messages": [{"role": "user", "content": user}],
+            "max_tokens": self.max_tokens,
+        }
+
+        headers = {
+            "x-api-key": self.key,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+        }
+
+        t0 = time.perf_counter()
+
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            for attempt in range(3):
+                try:
+                    response = await client.post(
+                        "https://api.anthropic.com/v1/messages",
+                        headers=headers,
+                        json=payload,
+                    )
+                except httpx.TransportError as exc:
+                    if attempt == 2:
+                        raise LlmError("Anthropic transport failure") from exc
+                    await asyncio.sleep(2 ** attempt + random.random())
+                    continue
+
+                if response.status_code == 429 or response.status_code >= 500:
+                    if attempt == 2:
+                        raise LlmError(f"Anthropic temporary failure: HTTP {response.status_code}")
+                    try:
+                        delay = float(response.headers.get("retry-after", "0"))
+                    except ValueError:
+                        delay = 0
+                    await asyncio.sleep(max(delay, 2 ** attempt + random.random()))
+                    continue
+
+                if not response.is_success:
+                    raise LlmError(f"Anthropic API error: HTTP {response.status_code}")
+
+                body = response.json()
+
+                if body.get("stop_reason") != "end_turn":
+                    raise LlmError("Incomplete Anthropic response")
+
+                raw = "".join(
+                    b.get("text", "")
+                    for b in body.get("content", [])
+                    if b.get("type") == "text"
+                )
+
+                content = _parse_json(raw)
+
+                if not isinstance(content, dict):
+                    raise LlmError("Expected JSON object")
+
+                usage = body.get("usage", {})
+
+                return LlmReply(
+                    content=content,
+                    raw=raw,
+                    model=body.get("model", self.model),
+                    latency_ms=round((time.perf_counter()-t0)*1000, 1),
+                    prompt_tokens=usage.get("input_tokens", 0),
+                    completion_tokens=usage.get("output_tokens", 0),
+                )
+
+        raise LlmError("Anthropic retry limit reached")
+
+
 class MockClient:
     """Deterministic stand-in for tests and demos without Ollama. Builds the answer from the prompt's facts."""
 
@@ -128,4 +229,6 @@ def _parse_json(raw: str) -> dict[str, Any]:
 
 def get_client(model: str | None = None):
     s = get_settings()
+    if s.llm_provider == "anthropic":
+        return AnthropicClient(model)
     return MockClient(model) if s.llm_provider == "mock" else OllamaClient(model)
