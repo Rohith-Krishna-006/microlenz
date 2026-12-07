@@ -89,12 +89,15 @@ class AnthropicClient:
         import random
         from app.pipeline.llm import guard
 
-        # Additional provider-boundary validation.
-        guard.check_prompt(system + "\n" + user, [])
+        from app.pipeline.llm.external_privacy import validate_external_request
 
-        # Initial integration permits only a fixed synthetic test.
-        if system != "Return only a valid JSON object." or user != 'Return {"status":"MICROLENZ_AI_READY"}':
-            raise LlmError("Live external prompts are blocked pending privacy approval")
+        synthetic = (
+            system == "Return only a valid JSON object."
+            and user == 'Return {"status":"MICROLENZ_AI_READY"}'
+        )
+
+        if not synthetic:
+            validate_external_request(system, user)
 
         payload = {
             "model": self.model,

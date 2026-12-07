@@ -228,7 +228,20 @@ async def _analyse(record, source_name, canonical, ref, incident_id, received, g
         prompt = prompts.analysis_prompt(facts_incident, facts_ml, facts_ctx)
         try:
             guard.check_prompt(prompt, [(k, v) for k, v, _ in vault_map.values()])
-            reply = await get_client().chat_json(prompts.ANALYSIS_SYSTEM, prompt)
+            if get_settings().llm_provider == "anthropic":
+                from app.pipeline.llm.external_privacy import (
+                    EXTERNAL_SYSTEM, build_external_prompt
+                )
+                external_prompt = build_external_prompt(
+                    facts_incident, facts_ml, facts_ctx
+                )
+                reply = await get_client().chat_json(
+                    EXTERNAL_SYSTEM, external_prompt
+                )
+            else:
+                reply = await get_client().chat_json(
+                    prompts.ANALYSIS_SYSTEM, prompt
+                )
             llm_model = reply.model
             allowed = {strip_hint(tok) for tok in vault_map}
             llm_content, llm_issues = guard.validate_analysis(reply.content, allowed)

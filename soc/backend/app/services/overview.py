@@ -89,7 +89,7 @@ async def compute_snapshot(manual: bool = False, use_llm: bool = True) -> Overvi
     counts, per = _count(await _projection(since), since)
     llm_counts = {k: counts[k] for k in ("true_positives", "false_positives", "new_incidents", "pending")}
     lines, model = template_lines(counts), "template"
-    if use_llm:
+    if use_llm and s.llm_provider != "anthropic":
         try:
             prompt = prompts.overview_prompt(llm_counts, s.overview_window_hours)
             guard.check_prompt(prompt, [])
