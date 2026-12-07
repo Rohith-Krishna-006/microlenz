@@ -233,7 +233,8 @@ async def _analyse(record, source_name, canonical, ref, incident_id, received, g
                     EXTERNAL_SYSTEM, build_external_prompt
                 )
                 external_prompt = build_external_prompt(
-                    facts_incident, facts_ml, facts_ctx
+                    facts_incident, facts_ml, facts_ctx,
+                    enrichment=enr.findings
                 )
                 reply = await get_client().chat_json(
                     EXTERNAL_SYSTEM, external_prompt
@@ -243,7 +244,10 @@ async def _analyse(record, source_name, canonical, ref, incident_id, received, g
                     prompts.ANALYSIS_SYSTEM, prompt
                 )
             llm_model = reply.model
-            allowed = {strip_hint(tok) for tok in vault_map}
+            allowed = (
+                set() if get_settings().llm_provider == "anthropic"
+                else {strip_hint(tok) for tok in vault_map}
+            )
             llm_content, llm_issues = guard.validate_analysis(reply.content, allowed)
             llm_content["_meta"] = {"latency_ms": reply.latency_ms, "prompt_tokens": reply.prompt_tokens,
                                     "completion_tokens": reply.completion_tokens}

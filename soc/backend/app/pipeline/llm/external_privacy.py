@@ -26,23 +26,125 @@ TECHNIQUES = {
     "T1185",
 }
 
-EXTERNAL_SYSTEM = """You are a SOC investigation assistant.
+
+SIGNALS = {
+    "post_activity_suspicious",
+    "new_location_for_user",
+    "ip_is_anonymizer",
+    "executed_or_opened",
+    "c2_traffic_observed",
+    "lateral_movement_observed",
+    "exploit_confirmed",
+    "asset_exploitable",
+    "broad_permissions",
+    "followon_activity",
+    "file_signed_trusted",
+    "sender_mismatch_return_path",
+    "zap_quarantined_before_click",
+}
+
+SIGNAL_STATES = {
+    "reported_present",
+    "reported_absent",
+    "text_indication",
+    "intel_present",
+    "intel_absent",
+}
+
+PROBABILITY_BANDS = {
+    "low", "moderate", "high", "unknown"
+}
+
+EXTERNAL_SYSTEM = """You are a concise SOC investigation assistant.
 Use only the supplied standardized security facts.
-Do not invent evidence, people, organizations or assets.
 The ML verdict is advisory, not a final decision.
-Explain evidence limitations explicitly.
-Return one JSON object containing:
+Reported signals are not independently confirmed evidence.
+Text indications are inferred, not confirmed.
+An absent signal does not prove an attack did not occur.
+Never invent identities, assets, events or evidence.
+Return exactly one JSON object with these keys:
 summary, severity_assessment, business_impact,
 verdict_explanation, supporting_evidence,
 weakening_evidence, alternative_explanation,
 what_would_change, key_findings, factors,
-recommended_steps and sir.
-The sir must contain synopsis, sections and recommendations.
-Provide generic investigation steps for analyst review.
-Do not claim an attack succeeded without supporting evidence."""
+recommended_steps, sir.
+
+Evidence lists contain strings.
+key_findings contains objects with finding, strength,
+source and conclusion.
+Strength must be Confirmed, Suspicious,
+Negative finding or Unverified.
+
+factors contains why_suspicious, attack_technique,
+alternative_explanation, account_or_asset_compromise,
+lateral_movement, privilege_escalation,
+data_exfiltration and control_effectiveness.
+
+sir contains synopsis, sections and recommendations.
+Each section contains title and text.
+
+Keep summary under 60 words.
+Keep other explanations under 30 words each.
+Provide at most 4 key findings and 6 recommended steps.
+Keep SIR to at most 3 short sections.
+Avoid repeating the same explanation.
+Aim for 1000-1500 output tokens."""
 
 
-def build_external_prompt(incident, ml, context):
+def probability_band(value):
+    if type(value) not in (int, float):
+        return "unknown"
+
+    if not 0 <= value <= 1:
+        return "unknown"
+
+    if value < 0.4:
+        return "low"
+
+    if value < 0.8:
+        return "moderate"
+
+    return "high"
+
+
+def project_signals(findings):
+    projected = {}
+
+    for item in findings:
+        if not isinstance(item, dict):
+            continue
+
+        field = item.get("field")
+
+        if not isinstance(field, str) or field not in SIGNALS:
+            continue
+
+        value = item.get("value")
+
+        # No arbitrary strings or numbers.
+        if type(value) not in (bool, int):
+            continue
+
+        if value not in (0, 1):
+            continue
+
+        source = item.get("source")
+
+        if source == "source record":
+            state = "reported_present" if value else "reported_absent"
+        elif source == "incident text" and value == 1:
+            state = "text_indication"
+        elif source == "AbuseIPDB":
+            state = "intel_present" if value else "intel_absent"
+        else:
+            continue
+
+        projected[field] = state
+
+    return projected
+
+
+def build_external_prompt(incident, ml, context, *, enrichment=()):
     import re
 
     severity = SEVERITIES.get(
@@ -51,6 +153,7 @@ def build_external_prompt(incident, ml, context):
     )
 
     verdict = ml.get("verdict")
+
     if not isinstance(verdict, str) or verdict not in VERDICTS:
         verdict = "NR"
 
@@ -67,8 +170,13 @@ def build_external_prompt(incident, ml, context):
         "severity": severity,
         "ml_verdict": verdict,
         "mitre_techniques": techniques,
+        "tp_probability_band": probability_band(
+            ml.get("p_true_positive")
+        ),
+        "security_signals": project_signals(enrichment),
     }
 
+    # Private context is intentionally not transmitted.
     return json.dumps(
         facts, sort_keys=True, separators=(",", ":")
     )
@@ -78,14 +186,18 @@ def validate_external_request(system, user):
     if system != EXTERNAL_SYSTEM:
         raise PrivacyViolation("Unapproved external system prompt")
 
+    if not isinstance(user, str) or len(user) > 4096:
+        raise PrivacyViolation("Invalid external payload length")
+
     try:
         facts = json.loads(user)
     except (TypeError, ValueError):
-        raise PrivacyViolation("Invalid external facts")
+        raise PrivacyViolation("Invalid external JSON")
 
     expected = {
         "task", "severity", "ml_verdict",
-        "mitre_techniques"
+        "mitre_techniques", "tp_probability_band",
+        "security_signals"
     }
 
     if not isinstance(facts, dict) or set(facts) != expected:
@@ -99,6 +211,9 @@ def validate_external_request(system, user):
 
     if facts["ml_verdict"] not in list(VERDICTS):
         raise PrivacyViolation("Invalid verdict")
+
+    if facts["tp_probability_band"] not in list(PROBABILITY_BANDS):
+        raise PrivacyViolation("Invalid probability band")
 
     techniques = facts["mitre_techniques"]
 
@@ -114,10 +229,21 @@ def validate_external_request(system, user):
     if techniques != sorted(set(techniques)):
         raise PrivacyViolation("Invalid technique ordering")
 
+    signals = facts["security_signals"]
+
+    if not isinstance(signals, dict):
+        raise PrivacyViolation("Invalid signals")
+
+    for key, value in signals.items():
+        if key not in SIGNALS:
+            raise PrivacyViolation("Unapproved signal")
+
+        if not isinstance(value, str) or value not in SIGNAL_STATES:
+            raise PrivacyViolation("Unapproved signal value")
+
     canonical = json.dumps(
         facts, sort_keys=True, separators=(",", ":")
     )
 
     if user != canonical:
         raise PrivacyViolation("Noncanonical external payload")
-
