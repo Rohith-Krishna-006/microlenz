@@ -134,9 +134,29 @@ async def _process(record: dict[str, Any], source: IncidentSource) -> Outcome:
 async def run_analysis_worker():
     """Single API process only. Incident status is the durable queue."""
     _require_shared_db()
-    async with incident_session() as s:
-        await s.execute(update(Incident).where(Incident.pipeline_status == "analysing").values(pipeline_status="pending"))
-        await s.commit()
+    while True:
+        try:
+            async with incident_session() as s:
+                await s.execute(
+                    update(Incident)
+                    .where(Incident.pipeline_status == "analysing")
+                    .values(pipeline_status="pending")
+                )
+                await s.commit()
+
+            log.info("Analysis worker recovery completed")
+            break
+
+        except asyncio.CancelledError:
+            raise
+
+        except Exception as exc:
+            log.warning(
+                "Analysis worker startup recovery failed (%s); retrying",
+                type(exc).__name__
+            )
+            await asyncio.sleep(10)
+
     while True:
         incident_id = None
         try:

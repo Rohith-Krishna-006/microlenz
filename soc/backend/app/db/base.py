@@ -51,9 +51,33 @@ def _make_engine(url: str) -> AsyncEngine:
 class Stores:
     def __init__(self) -> None:
         s = get_settings()
-        self.raw_engine = _make_engine(s.raw_db_url)
-        self.incident_engine = _make_engine(s.incident_db_url)
-        self.overview_engine = _make_engine(s.overview_db_url)
+        urls = (
+            s.raw_db_url,
+            s.incident_db_url,
+            s.overview_db_url,
+        )
+
+        if (
+            s.storage_backend == "supabase"
+            and len(set(urls)) == 1
+        ):
+            shared = create_async_engine(
+                s.incident_db_url,
+                pool_pre_ping=True,
+                pool_size=4,
+                max_overflow=0,
+                pool_timeout=30,
+                pool_recycle=300,
+            )
+
+            self.raw_engine = shared
+            self.incident_engine = shared
+            self.overview_engine = shared
+
+        else:
+            self.raw_engine = _make_engine(s.raw_db_url)
+            self.incident_engine = _make_engine(s.incident_db_url)
+            self.overview_engine = _make_engine(s.overview_db_url)
         self.raw = async_sessionmaker(self.raw_engine, expire_on_commit=False)
         self.incidents = async_sessionmaker(self.incident_engine, expire_on_commit=False)
         self.overview = async_sessionmaker(self.overview_engine, expire_on_commit=False)
@@ -67,7 +91,13 @@ class Stores:
                 await conn.run_sync(base.metadata.create_all)
 
     async def dispose(self) -> None:
-        for e in (self.raw_engine, self.incident_engine, self.overview_engine):
+        engines = {
+            self.raw_engine,
+            self.incident_engine,
+            self.overview_engine,
+        }
+
+        for e in engines:
             await e.dispose()
 
 
