@@ -26,7 +26,8 @@ router = APIRouter()
 @router.get("/health", tags=["system"])
 async def health() -> dict:
     s = get_settings()
-    return {"status": "ok", "storage": s.storage_backend, "source": s.source, "llm": f"{s.llm_provider}:{s.anthropic_model if s.llm_provider == 'anthropic' else s.ollama_model}"}
+    return {"status": "ok", "storage": s.storage_backend, "source": s.source, "llm": f"{s.llm_provider}:{s.anthropic_model if s.llm_provider == 'anthropic' else s.ollama_model}", "analysis_queue_mode": s.analysis_queue_mode,
+            "analysis_workers_configured": s.analysis_queue_workers if s.analysis_queue_mode == "redis" else 1}
 
 
 # ----------------------------------------------------------------------------- analyst workspace

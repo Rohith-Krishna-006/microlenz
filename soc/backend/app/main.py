@@ -29,7 +29,13 @@ async def lifespan(app: FastAPI):
         await stores.create_all()  # Supabase/PostgreSQL: run `alembic upgrade head` instead
     await seed_knowledge_if_empty()
     _require_shared_db()
-    tasks: list[asyncio.Task] = [asyncio.create_task(run_analysis_worker(), name="analysis-worker")]
+    if s.analysis_queue_mode == "redis":
+        from app.pipeline.redis_worker import queue_url, run_redis_worker
+        queue_url()  # fail startup rather than silently losing the worker on bad credentials
+        worker = run_redis_worker()
+    else:
+        worker = run_analysis_worker()
+    tasks: list[asyncio.Task] = [asyncio.create_task(worker, name="analysis-worker")]
     if s.run_pipeline_worker:
         tasks.append(asyncio.create_task(run_poller(build_source()), name="source-poller"))
         tasks.append(asyncio.create_task(overview.run_scheduler(), name="overview-scheduler"))

@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     # ---- Cache / live fan-out ------------------------------------------------
     # Empty = in-process fallback (single API instance). Set e.g. redis://localhost:6379/0 in deployments.
     redis_url: str = ""
+    # Queue transport is independent of live pub/sub and overview caching.
+    analysis_queue_mode: Literal["postgres", "redis"] = "postgres"
+    analysis_queue_url_file: Path = BASE_DIR / ".redis-queue-url"
+    analysis_queue_workers: int = Field(1, ge=1, le=3)
 
     # ---- Authentication (Microsoft Entra ID) ---------------------------------
     auth_mode: Literal["entra", "dev", "local"] = "dev"

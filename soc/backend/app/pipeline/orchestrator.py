@@ -18,6 +18,7 @@ import asyncio
 import json
 import logging
 import time
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -41,7 +42,17 @@ from app.services.ids import next_incident_id
 from app.services.live import get_bus
 
 log = logging.getLogger(__name__)
-_lock = asyncio.Lock()  # one incident at a time (SQLite writer; keeps ids sequential)
+_lock = asyncio.Lock()  # serialize ingestion and ID allocation
+_compute_lock = threading.Lock()  # model, NER and RAG caches are shared in this process
+
+
+def _locked_compute(fn, *args):
+    with _compute_lock:
+        return fn(*args)
+
+
+async def _compute(fn, *args):
+    return await asyncio.to_thread(_locked_compute, fn, *args)
 
 
 @dataclass
@@ -88,7 +99,7 @@ async def _process(record: dict[str, Any], source: IncidentSource) -> Outcome:
             return Outcome("error", raw_id, "Legacy raw-only record: reconcile before reimport")
     masking_ok = True
     try:
-        res = await asyncio.to_thread(mask_incident, canonical, get_registry())
+        res = await _compute(mask_incident, canonical, get_registry())
         masked, vault_map = res.masked, res.vault
     except Exception as exc:
         masking_ok = False
@@ -161,7 +172,7 @@ async def run_analysis_worker():
         incident_id = None
         try:
             async with incident_session() as s:
-                inc = (await s.execute(select(Incident).where(Incident.pipeline_status == "pending")
+                inc = (await s.execute(select(Incident).where(Incident.pipeline_status == "pending", Incident.masking_status == "ok")
                         .order_by(Incident.received_at, Incident.id).limit(1).with_for_update(skip_locked=True))).scalar_one_or_none()
                 if inc:
                     incident_id = inc.id
@@ -170,28 +181,7 @@ async def run_analysis_worker():
             if not incident_id:
                 await asyncio.sleep(1)
                 continue
-            await _notify("incident.updated", {"id": incident_id})
-            async with incident_session() as s:
-                inc = await s.get(Incident, incident_id)
-                raw = await s.get(RawIncident, incident_id)
-                record = json.loads(decrypt(raw.payload_encrypted))
-                canonical = to_canonical(record, inc.source)
-                masked = inc.masked_record
-                entries = (await s.execute(select(VaultEntry).where(VaultEntry.incident_id == incident_id))).scalars().all()
-                vault_map = {e.token: (e.kind, decrypt(e.value_encrypted), e.hint) for e in entries}
-                received = inc.received_at
-                source_name, ref = inc.source, inc.source_ref
-            gw = await asyncio.to_thread(gateway.classify, canonical)
-            if not gw.is_soc:
-                # Keep source alerts visible, even if the gateway is uncertain.
-                async with incident_session() as s:
-                    inc = await s.get(Incident, incident_id)
-                    inc.pipeline_status = "review"
-                    s.add(TicketEvent(incident_id=incident_id, text="SOC gateway did not confirm relevance; manual review required"))
-                    await s.commit()
-            else:
-                await _analyse(record, source_name, canonical, ref, incident_id, received, gw, {}, masked, vault_map)
-            await _notify("incident.updated", {"id": incident_id})
+            await execute_claimed_incident(incident_id)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -212,23 +202,53 @@ async def run_analysis_worker():
             await asyncio.sleep(5)
 
 
+async def execute_claimed_incident(incident_id: str):
+    """Process an already claimed incident; caller owns retries and recovery."""
+    await _notify("incident.updated", {"id": incident_id})
+    async with incident_session() as s:
+        inc = await s.get(Incident, incident_id)
+        if not inc or inc.masking_status != "ok" or inc.pipeline_status != "analysing":
+            raise RuntimeError("Incident is not eligible for analysis")
+        raw = await s.get(RawIncident, incident_id)
+        record = json.loads(decrypt(raw.payload_encrypted))
+        canonical = to_canonical(record, inc.source)
+        masked = inc.masked_record
+        entries = (await s.execute(select(VaultEntry).where(VaultEntry.incident_id == incident_id))).scalars().all()
+        vault_map = {e.token: (e.kind, decrypt(e.value_encrypted), e.hint) for e in entries}
+        received = inc.received_at
+        source_name, ref = inc.source, inc.source_ref
+    gw = await _compute(gateway.classify, canonical)
+    if not gw.is_soc:
+        # Keep source alerts visible, even if the gateway is uncertain.
+        async with incident_session() as s:
+            inc = await s.get(Incident, incident_id, with_for_update=True)
+            if inc.pipeline_status != "analysing":
+                raise RuntimeError("Incident claim changed")
+            inc.pipeline_status = "review"
+            s.add(TicketEvent(incident_id=incident_id, text="SOC gateway did not confirm relevance; manual review required"))
+            await s.commit()
+    else:
+        await _analyse(record, source_name, canonical, ref, incident_id, received, gw, {}, masked, vault_map)
+    await _notify("incident.updated", {"id": incident_id})
+
+
 async def _analyse(record, source_name, canonical, ref, incident_id, received, gw, timings, masked, vault_map) -> Outcome:
     masking_ok = True  # ingestion only queues successfully masked records
     from app.privacy.tokenizer import assert_clean
-    await asyncio.to_thread(assert_clean, masked, vault_map, get_registry())
+    await _compute(assert_clean, masked, vault_map, get_registry())
 
     # 4. Enrichment (playbook checks the model was trained on), then the model verdict
     t = time.perf_counter()
     enr = await enrichment.enrich(canonical, str(masked.get("title") or ""))
     timings["enrichment"] = _ms(t)
     t = time.perf_counter()
-    ml = await asyncio.to_thread(classifier.score, {**canonical, **enr.values}, masked, enr.verified)
+    ml = await _compute(classifier.score, {**canonical, **enr.values}, masked, enr.verified)
     timings["model"] = _ms(t)
 
     # 5. Hybrid RAG over masked history
     t = time.perf_counter()
     playbooks, cases = await _knowledge()
-    ctx = await asyncio.to_thread(retrieval.retrieve, masked, playbooks, cases)
+    ctx = await _compute(retrieval.retrieve, masked, playbooks, cases)
     timings["retrieval"] = _ms(t)
 
     # 6. LLM analysis (masked prompt only)
@@ -250,7 +270,7 @@ async def _analyse(record, source_name, canonical, ref, incident_id, received, g
                      "new_incident_type": ctx.is_new_type}
         prompt = prompts.analysis_prompt(facts_incident, facts_ml, facts_ctx)
         try:
-            guard.check_prompt(prompt, [(k, v) for k, v, _ in vault_map.values()])
+            await _compute(guard.check_prompt, prompt, [(k, v) for k, v, _ in vault_map.values()])
             if get_settings().llm_provider == "anthropic":
                 from app.pipeline.llm.external_privacy import (
                     EXTERNAL_SYSTEM, build_external_prompt
@@ -271,12 +291,12 @@ async def _analyse(record, source_name, canonical, ref, incident_id, received, g
                 set() if get_settings().llm_provider == "anthropic"
                 else {strip_hint(tok) for tok in vault_map}
             )
-            llm_content, llm_issues = guard.validate_analysis(reply.content, allowed)
+            llm_content, llm_issues = await _compute(guard.validate_analysis, reply.content, allowed)
             llm_content["_meta"] = {"latency_ms": reply.latency_ms, "prompt_tokens": reply.prompt_tokens,
                                     "completion_tokens": reply.completion_tokens}
         except guard.PrivacyViolation as exc:
-            pipeline_status, llm_issues = "ml_only", [f"LLM call blocked: {exc}"]
-            log.error("Privacy check blocked the LLM call for %s: %s", incident_id, exc)
+            pipeline_status, llm_issues = "ml_only", ["LLM call blocked by privacy validation"]
+            log.error("Privacy check blocked the LLM call for %s (%s)", incident_id, type(exc).__name__)
         except LlmError as exc:
             pipeline_status, llm_issues = "ml_only", [str(exc)]
             log.warning("LLM unavailable for %s: %s", incident_id, exc)
@@ -287,11 +307,11 @@ async def _analyse(record, source_name, canonical, ref, incident_id, received, g
     # 7. Persist incident, analysis, verdicts, history; new types get a draft playbook
     playbook_id = ctx.playbook["id"] if ctx.playbook else None
     async with incident_session() as s:
-        if ctx.is_new_type:
-            playbook_id = await _draft_playbook(s, incident_id, str(masked.get("title")), llm_content)
         inc = await s.get(Incident, incident_id, with_for_update=True)
         if inc.pipeline_status != "analysing":
             return Outcome("duplicate", incident_id)
+        if ctx.is_new_type:
+            playbook_id = await _draft_playbook(s, incident_id, str(masked.get("title")), llm_content)
         # Only update AI fields; preserve manual verdict, owner and workflow status.
         inc.ai_verdict = ml.verdict
         inc.ai_confidence = ml.p_true_positive
@@ -323,8 +343,13 @@ async def _knowledge() -> tuple[list[dict], list[dict]]:
 
 
 async def _draft_playbook(s, incident_id: str, masked_title: str, llm: dict) -> str:
-    count = (await s.execute(select(func.count()).select_from(Playbook).where(Playbook.origin == "generated"))).scalar_one()
-    pb_id = f"PB-NEW-{count + 1:04d}"
+    # Incident IDs are unique; concurrent analyses must not use count()+1.
+    pb_id = f"PB-NEW-{incident_id}"
+    existing = await s.get(Playbook, pb_id)
+    if existing:
+        if existing.created_from_incident != incident_id:
+            raise RuntimeError("Draft playbook identity collision")
+        return pb_id
     steps = llm.get("recommended_steps") or ["Review the incident evidence", "Confirm with the affected party",
                                              "Contain if malicious", "Document the outcome"]
     s.add(Playbook(id=pb_id, name=masked_title, applies_to=[masked_title], steps=steps,
@@ -337,7 +362,7 @@ async def seed_knowledge_if_empty() -> None:
     async with incident_session() as s:
         if (await s.execute(select(func.count()).select_from(Playbook))).scalar_one():
             return
-    playbooks, cases = await asyncio.to_thread(retrieval.seed_knowledge)
+    playbooks, cases = await _compute(retrieval.seed_knowledge)
     async with incident_session() as s:
         for pb in playbooks:
             s.add(Playbook(**pb))
