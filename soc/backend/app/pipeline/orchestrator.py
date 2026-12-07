@@ -90,9 +90,12 @@ async def _process(record: dict[str, Any], source: IncidentSource) -> Outcome:
     try:
         res = await asyncio.to_thread(mask_incident, canonical, get_registry())
         masked, vault_map = res.masked, res.vault
-    except Exception:
+    except Exception as exc:
         masking_ok = False
-        log.warning("Initial masking failed; incident will be visible with details withheld")
+        log.warning(
+            "Initial masking failed (%s); incident details withheld",
+            type(exc).__name__
+        )
         masked, vault_map = {}, {}
     received = datetime.now(timezone.utc)
     # Same DB, same transaction: no raw-only gap on new ingestions.

@@ -34,3 +34,5 @@ greenlet>=3.0
 tzdata>=2024.1
 uvicorn>=0.30
 xgboost>=2.1
+https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+https://github.com/explosion/spacy-models/releases/download/en_core_web_lg-3.8.0/en_core_web_lg-3.8.0-py3-none-any.whl
