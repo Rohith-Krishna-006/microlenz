@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text as sql_text
 
 from app.core.config import get_settings
 
@@ -142,25 +142,28 @@ async def _intel(e: Enrichment, record: dict[str, Any]) -> None:
         log.warning("IP reputation lookup failed: %s", exc)
 
 
-async def _history(e: Enrichment, masked_title: str) -> None:
+async def _history(e: Enrichment, masked_title: str, tenant_id=None) -> None:
+    if tenant_id is None:
+        return
     from app.db.base import incident_session
     from app.db.models import Incident
     since = datetime.now(timezone.utc) - timedelta(days=30)
     async with incident_session() as s:
         n = (await s.execute(select(func.count()).select_from(Incident)
-                             .where(Incident.title == masked_title, Incident.received_at >= since))).scalar() or 0
+                             .where(Incident.title == masked_title, Incident.received_at >= since,
+                                    sql_text("incidents.tenant_id = :tenant AND EXISTS (SELECT 1 FROM public.soc_tenants t WHERE t.id = incidents.tenant_id AND t.active)").bindparams(tenant=tenant_id)))).scalar() or 0
     if n:  # zero only means "no history yet" (e.g. a new deployment) - not evidence of a false alarm
         e.add("prior_similar_alerts_30d", int(n), label_for("prior_similar_alerts_30d", int(n)), "incident history")
 
 
-async def enrich(record: dict[str, Any], masked_title: str) -> Enrichment:
+async def enrich(record: dict[str, Any], masked_title: str, tenant_id=None) -> Enrichment:
     from app.vendor.classifier import config as C
     e = Enrichment()
     for name in C.ENRICH_COLS:  # 1. provided by the source
         if record.get(name) not in (None, ""):
             e.add(name, record[name], label_for(name, record[name]), "source record")
     await _intel(e, record)  # 2. threat intel (optional)
-    await _history(e, masked_title)  # 3. our history
+    await _history(e, masked_title, tenant_id)  # 3. tenant history
     text = f"{record.get('title') or ''}. {record.get('description') or ''}"
     for name, rx, label in TEXT_RULES:  # 4. explicit statements in the text
         if rx.search(text):

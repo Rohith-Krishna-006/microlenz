@@ -34,3 +34,36 @@ async def shared_membership(s, actor_oid: str, target_oid: str) -> bool:
         )
     """), {"actor": actor_oid, "target": target_oid})
     return bool(result.scalar_one())
+
+
+async def resolve_pull_tenant(s, source, record):
+    """Only the server-side Rapid7 poller is trusted for the current lab binding."""
+    from app.pipeline.sources.rapid7 import Rapid7Source
+    if type(source) is not Rapid7Source:
+        return None
+    org = str(record.get("tenant_id") or "").strip().lower()
+    if not org or org not in source.allowed_tenants:
+        return None
+    return (await s.execute(text("""
+        SELECT id FROM public.soc_tenants
+        WHERE name = 'MicrolenZ Lab' AND active
+    """))).scalar_one_or_none()
+
+
+async def active_tenant_for_incident(s, incident_id):
+    return (await s.execute(text("""
+        SELECT t.id FROM public.incidents i
+        JOIN public.soc_tenants t ON t.id = i.tenant_id AND t.active
+        WHERE i.id = :id
+    """), {"id": incident_id})).scalar_one_or_none()
+
+
+async def tenant_member_oids(s, tenant_id):
+    if tenant_id is None:
+        return set()
+    result = await s.execute(text("""
+        SELECT m.user_oid FROM public.soc_tenant_memberships m
+        JOIN public.soc_tenants t ON t.id = m.tenant_id AND t.active
+        WHERE m.tenant_id = :tenant AND m.active
+    """), {"tenant": tenant_id})
+    return set(result.scalars().all())

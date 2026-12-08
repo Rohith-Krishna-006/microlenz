@@ -210,7 +210,7 @@ def _family_match(title: str, mitre: str) -> tuple[str | None, str]:
     return None, ""
 
 
-def retrieve(incident: dict[str, Any], playbooks: list[dict], cases: list[dict]) -> Retrieved:
+def retrieve(incident: dict[str, Any], playbooks: list[dict], cases: list[dict], *, include_documents: bool = False) -> Retrieved:
     """incident: masked incident record. playbooks/cases: masked rows from the incident store."""
     s = get_settings()
     t0 = time.perf_counter()
@@ -241,7 +241,7 @@ def retrieve(incident: dict[str, Any], playbooks: list[dict], cases: list[dict])
 
     # Documents: hybrid search over the masked corpus
     docs = []
-    for d, sc in document_index().search(query, k=4):
+    for d, sc in (document_index().search(query, k=4) if include_documents else []):
         docs.append({"id": d.id, "title": d.title, "text": d.text[:1200], "source": d.meta.get("source"), "score": round(sc, 4)})
     t3 = time.perf_counter()
 

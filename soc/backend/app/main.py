@@ -38,7 +38,7 @@ async def lifespan(app: FastAPI):
     tasks: list[asyncio.Task] = [asyncio.create_task(worker, name="analysis-worker")]
     if s.run_pipeline_worker:
         tasks.append(asyncio.create_task(run_poller(build_source()), name="source-poller"))
-        tasks.append(asyncio.create_task(overview.run_scheduler(), name="overview-scheduler"))
+        # Global overview generation disabled until tenant provenance is established.
     log.info("MicrolenZ API ready (storage=%s, source=%s, llm=%s)", s.storage_backend, s.source, s.llm_provider)
     yield
     for t in tasks:

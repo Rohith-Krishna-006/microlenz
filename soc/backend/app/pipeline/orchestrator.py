@@ -111,6 +111,8 @@ async def _process(record: dict[str, Any], source: IncidentSource) -> Outcome:
     received = datetime.now(timezone.utc)
     # Same DB, same transaction: no raw-only gap on new ingestions.
     async with incident_session() as s:
+        from app.services.tenant_access import resolve_pull_tenant
+        tenant_id = await resolve_pull_tenant(s, source, record)
         incident_id = await next_incident_id(s)
         s.add(RawIncident(id=incident_id, source=source.name, source_ref=ref,
                           received_at=received, payload_encrypted=encrypt(json.dumps(record, default=str)), gateway={}))
@@ -129,17 +131,20 @@ async def _process(record: dict[str, Any], source: IncidentSource) -> Outcome:
                        mitre=str(masked.get("mitre_techniques") or "")[:128],
                        status="New", ai_verdict="NR", ai_confidence=0.0,
                        masking_status="ok" if masking_ok else "failed",
-                       pipeline_status="pending" if masking_ok else "failed")
-        analyst = await assignment.next_analyst(s)
+                       pipeline_status=("pending" if masking_ok else "failed") if tenant_id is not None else "review")
+        analyst = await assignment.next_analyst(s, tenant_id)
         if analyst:
             inc.owner_oid, inc.owner_name, inc.assigned_at = analyst.oid or None, analyst.name, received
         s.add(inc)
         await s.flush()
-        s.add(TicketEvent(incident_id=incident_id, text="Alert received; AI analysis queued" if masking_ok else "Alert received; privacy review required"))
+        if tenant_id is not None:
+            await s.execute(text("UPDATE public.incidents SET tenant_id = :tenant WHERE id = :id"),
+                            {"tenant": tenant_id, "id": incident_id})
+        s.add(TicketEvent(incident_id=incident_id, text=("Alert received; AI analysis queued" if masking_ok else "Alert received; privacy review required") if tenant_id is not None else "Alert received; tenant provenance review required"))
         await s.commit()
         owner = inc.owner_name
     await _notify("incident.created", {"id": incident_id, "received_at": received.isoformat(), "owner": owner})
-    return Outcome("created", incident_id, "queued" if masking_ok else "privacy_review")
+    return Outcome("created", incident_id, ("queued" if masking_ok else "privacy_review") if tenant_id is not None else "tenant_review")
 
 
 async def run_analysis_worker():
@@ -239,7 +244,12 @@ async def _analyse(record, source_name, canonical, ref, incident_id, received, g
 
     # 4. Enrichment (playbook checks the model was trained on), then the model verdict
     t = time.perf_counter()
-    enr = await enrichment.enrich(canonical, str(masked.get("title") or ""))
+    from app.services.tenant_access import active_tenant_for_incident
+    async with incident_session() as scope_session:
+        tenant_id = await active_tenant_for_incident(scope_session, incident_id)
+    if tenant_id is None:
+        raise RuntimeError("Incident tenant provenance unavailable")
+    enr = await enrichment.enrich(canonical, str(masked.get("title") or ""), tenant_id=tenant_id)
     timings["enrichment"] = _ms(t)
     t = time.perf_counter()
     ml = await _compute(classifier.score, {**canonical, **enr.values}, masked, enr.verified)
@@ -247,8 +257,8 @@ async def _analyse(record, source_name, canonical, ref, incident_id, received, g
 
     # 5. Hybrid RAG over masked history
     t = time.perf_counter()
-    playbooks, cases = await _knowledge()
-    ctx = await _compute(retrieval.retrieve, masked, playbooks, cases)
+    # Existing knowledge has no verified tenant provenance; fail closed.
+    ctx = await _compute(retrieval.retrieve, masked, [], [], include_documents=False)
     timings["retrieval"] = _ms(t)
 
     # 6. LLM analysis (masked prompt only)

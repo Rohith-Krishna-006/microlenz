@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -123,14 +123,31 @@ def _overview_out(snap) -> OverviewOut:
                        manual=snap.manual, generated_by=snap.llm_model)
 
 
+async def _scoped_overview(user: User, manual: bool) -> OverviewOut:
+    now = datetime.now(timezone.utc)
+    settings = get_settings()
+    since = now - timedelta(hours=settings.overview_window_hours)
+    async with incident_session() as s:
+        rows = (await s.execute(select(Incident).where(Incident.received_at >= since))).scalars().all()
+        rows = [r for r in rows if can_access(r, user) and await is_member(s, r.id, user.oid)]
+    tp = sum(r.final_verdict == "TP" for r in rows)
+    fp = sum(r.final_verdict == "FP" for r in rows)
+    nw = sum(r.status == "New" for r in rows)
+    pend = sum(r.status != "Resolved" for r in rows)
+    return OverviewOut(at=now, slot=now, next_update=now + timedelta(minutes=settings.overview_interval_minutes),
+                       window_hours=settings.overview_window_hours, tp=tp, fp=fp, nw=nw, pend=pend,
+                       received=len(rows), lines=["Counts cover only incidents you are authorized to access."],
+                       manual=manual, generated_by="tenant-scoped-counts")
+
+
 @router.get("/soc/overview", response_model=OverviewOut, tags=["overview"])
 async def get_overview(user: User = Depends(require_analyst())) -> OverviewOut:
-    raise HTTPException(503, "Tenant-scoped overview unavailable")
+    return await _scoped_overview(user, False)
 
 
 @router.post("/soc/overview/refresh", response_model=OverviewOut, tags=["overview"])
 async def refresh_overview(user: User = Depends(require_analyst())) -> OverviewOut:
-    raise HTTPException(503, "Tenant-scoped overview unavailable")
+    return await _scoped_overview(user, True)
 
 
 # ----------------------------------------------------------------------------- live events (Server-Sent Events)
