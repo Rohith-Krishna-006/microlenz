@@ -16,6 +16,7 @@ from app.privacy.registry import get_registry
 from app.privacy.tokenizer import mask_free_text
 from app.services import audit
 from app.services.access import require_access, can_access, require_idle_pipeline
+from app.services.tenant_access import require_member, is_member
 from app.core.config import get_settings
 from app.services.live import get_bus
 
@@ -27,6 +28,7 @@ async def _load(s, incident_id: str, user: User) -> Incident:
     if inc is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Incident not found")
     require_access(inc, user)
+    await require_member(s, inc.id, user.oid)
     return inc
 
 
@@ -74,6 +76,7 @@ async def transfer(incident_id: str, user: User, to_name: str, to_oid: str | Non
     async with incident_session() as s:
         inc = await _load(s, incident_id, user)
         _require_open(inc)
+        await require_member(s, inc.id, to_oid)
         inc.owner_oid, inc.owner_name, inc.assigned_at = to_oid, to_name, datetime.now(timezone.utc)
         s.add(TicketEvent(incident_id=incident_id, actor_oid=user.oid, actor_name=user.name,
                           text=f"Transferred to {to_name}: {note.strip()}"))
@@ -99,6 +102,7 @@ async def escalate(incident_id: str, user: User, to_role: str, to_email: str | N
     async with incident_session() as s:
         inc = await _load(s, incident_id, user)
         _require_open(inc)
+        await require_member(s, inc.id, person.oid)
         inc.escalated_to, inc.status = label, "Pending SME Review"
         inc.escalation = {"by": user.name, "by_oid": user.oid, "to": label, "to_role": to_role, "to_name": person.name,
                           "to_email": person.email, "to_oid": person.oid or None, "urg": urgency,
@@ -118,6 +122,7 @@ async def escalations_for(user: User) -> list[str]:
     from app.services.assignment import Analyst
     async with incident_session() as s:
         rows = (await s.execute(select(Incident).where(Incident.escalation.isnot(None)))).scalars().all()
+        rows = [r for r in rows if await is_member(s, r.id, user.oid)]
     out = []
     for r in rows:
         e = r.escalation or {}

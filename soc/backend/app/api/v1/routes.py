@@ -14,6 +14,7 @@ from app.core.security import User, require_analyst, require_pipeline, require_s
 from app.db.base import incident_session
 from app.db.models import AuditLog, Playbook, Incident
 from app.services.access import can_access
+from app.services.tenant_access import is_member, shared_membership
 from app.pipeline.orchestrator import process_record
 from app.pipeline.sources.base import IncidentSource
 from app.schemas.api import (EscalateIn, IngestIn, IngestOut, NoteIn, OverviewOut, PlaybookOut, ReopenIn, ResolveIn, TransferIn,
@@ -50,7 +51,7 @@ async def get_audit_log(limit: int = 200, user: User = Depends(require_analyst()
     async with incident_session() as s:
         rows = (await s.execute(select(AuditLog).where(AuditLog.actor_oid == user.oid).order_by(AuditLog.at.desc()).limit(max(1, min(limit, 1000))))).scalars()
         return [{"id": str(r.id), "at": int(r.at.timestamp() * 1000), "actor": r.actor_name, "category": r.category,
-                 "action": r.action, "target": r.target, "outcome": r.outcome} for r in rows]
+                 "action": r.action, "target": r.target, "outcome": r.outcome} for r in rows if r.category == "Incidents" and await is_member(s, r.target, user.oid)]
 
 
 # ----------------------------------------------------------------------------- incidents
@@ -86,7 +87,9 @@ async def reopen(incident_id: str, body: ReopenIn, user: User = Depends(require_
 @router.get("/directory", tags=["analyst"])
 async def get_directory(user: User = Depends(require_analyst())) -> dict:
     """Active analysts (transfer), SMEs and leads (escalation) with name, e-mail and shift."""
-    return directory()
+    async with incident_session() as s:
+        return {section: [person for person in people if await shared_membership(s, user.oid, person["oid"])]
+                for section, people in directory().items()}
 
 
 @router.get("/sme/escalations", tags=["sme"])
@@ -122,13 +125,12 @@ def _overview_out(snap) -> OverviewOut:
 
 @router.get("/soc/overview", response_model=OverviewOut, tags=["overview"])
 async def get_overview(user: User = Depends(require_analyst())) -> OverviewOut:
-    snap = await overview.latest_snapshot() or await overview.compute_snapshot()
-    return _overview_out(snap)
+    raise HTTPException(503, "Tenant-scoped overview unavailable")
 
 
 @router.post("/soc/overview/refresh", response_model=OverviewOut, tags=["overview"])
 async def refresh_overview(user: User = Depends(require_analyst())) -> OverviewOut:
-    return _overview_out(await overview.compute_snapshot(manual=True))
+    raise HTTPException(503, "Tenant-scoped overview unavailable")
 
 
 # ----------------------------------------------------------------------------- live events (Server-Sent Events)
@@ -161,7 +163,7 @@ async def live_stream(request: Request, user: User = Depends(require_analyst()))
                         continue
                     async with incident_session() as s:
                         incident = await s.get(Incident, incident_id)
-                        if incident is None or not can_access(incident, user):
+                        if incident is None or not can_access(incident, user) or not await is_member(s, incident.id, user.oid):
                             continue
                     safe_event = json.dumps({"kind": "incident.updated", "data": {"id": incident_id}})
                     yield f"data: {safe_event}\n\n"
@@ -180,26 +182,12 @@ async def live_stream(request: Request, user: User = Depends(require_analyst()))
 # ----------------------------------------------------------------------------- playbooks
 @router.get("/playbooks", response_model=list[PlaybookOut], tags=["playbooks"])
 async def list_playbooks(status: str | None = None, user: User = Depends(require_analyst())) -> list[PlaybookOut]:
-    async with incident_session() as s:
-        q = select(Playbook).order_by(Playbook.created_at)
-        if status:
-            q = q.where(Playbook.status == status)
-        rows = (await s.execute(q)).scalars().all()
-        visible = []
-        for p in rows:
-            if p.created_from_incident:
-                incident = await s.get(Incident, p.created_from_incident)
-                if incident is None or not can_access(incident, user):
-                    continue
-            elif p.origin != "kb":
-                continue
-            visible.append(PlaybookOut.model_validate(p, from_attributes=True))
-        return visible
+    raise HTTPException(503, "Tenant-scoped playbooks unavailable")
 
 
 @router.post("/playbooks/{playbook_id}/approve", status_code=204, tags=["playbooks"])
 async def approve_playbook(playbook_id: str, user: User = Depends(require_sme())) -> None:
-    await actions.approve_playbook(playbook_id, user)
+    raise HTTPException(503, "Tenant-scoped playbooks unavailable")
 
 
 # ----------------------------------------------------------------------------- pipeline ingest (service role)

@@ -95,6 +95,8 @@ async def assigned_notifications(user) -> list[dict]:
             select(Incident).where(Incident.owner_oid == user.oid,
                                    Incident.assigned_at >= since)
             .order_by(Incident.assigned_at.desc()).limit(50))).scalars().all()
+        from app.services.tenant_access import is_member
+        rows = [r for r in rows if await is_member(s, r.id, user.oid)]
     out = []
     for r in rows:
         at = r.assigned_at if r.assigned_at.tzinfo else r.assigned_at.replace(tzinfo=timezone.utc)

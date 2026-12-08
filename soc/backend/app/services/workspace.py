@@ -17,6 +17,7 @@ from app.db.models import Analysis, HistoricalCase, Incident, Playbook
 from app.privacy.tokenizer import TOKEN_RE, detokenize
 from app.services import vault as vault_svc
 from app.services.access import can_access
+from app.services.tenant_access import is_member
 
 SIEM = {"rapid7": ("rapid7", "Rapid7 InsightIDR"), "replay": ("rapid7", "Rapid7 InsightIDR")}
 _KIND_GROUP = {"USER": "Account", "EMAIL": "Account", "PERSON": "Account", "HOST": "Device", "MAC": "Device",
@@ -51,28 +52,28 @@ async def _context() -> tuple[dict[str, Playbook], dict[str, HistoricalCase]]:
 async def list_incidents(user, limit: int = 500) -> list[dict]:
     async with incident_session() as s:
         rows = list((await s.execute(
-            select(Incident).options(selectinload(Incident.events), selectinload(Incident.analyses))
+            select(Incident).options(selectinload(Incident.events))
             .order_by(Incident.received_at.desc()).limit(limit))).scalars())
-    rows = [r for r in rows if can_access(r, user)]
+        rows = [r for r in rows if can_access(r, user) and await is_member(s, r.id, user.oid)]
     vaults = await vault_svc.load([r.id for r in rows])
     entries = {r.id: await vault_svc.entries(r.id) for r in rows}
-    pbs, _ = await _context()
+    pbs = {}  # Unclassified global knowledge is withheld pending provenance review.
     return [_to_view(r, vaults.get(r.id, {}), entries[r.id], pbs) for r in rows]
 
 
 async def get_incident(incident_id: str, user) -> dict | None:
     async with incident_session() as s:
-        r = (await s.execute(select(Incident).options(selectinload(Incident.events), selectinload(Incident.analyses))
+        r = (await s.execute(select(Incident).options(selectinload(Incident.events))
                              .where(Incident.id == incident_id))).scalar_one_or_none()
-    if r is None or not can_access(r, user):
-        return None
+        if r is None or not can_access(r, user) or not await is_member(s, r.id, user.oid):
+            return None
     vaults = await vault_svc.load([r.id])
-    pbs, _ = await _context()
+    pbs = {}  # Unclassified global knowledge is withheld pending provenance review.
     return _to_view(r, vaults.get(r.id, {}), await vault_svc.entries(r.id), pbs, detail=True)
 
 
 def _to_view(r: Incident, vault: dict[str, str], entries, pbs: dict[str, Playbook], detail: bool = False) -> dict:
-    analysis: Analysis | None = max(r.analyses, key=lambda a: (a.created_at, a.id)) if r.analyses else None
+    analysis: Analysis | None = None  # Historical analyses may contain unscoped retrieval.
     llm = (analysis.llm if analysis else {}) or {}
     ml = (analysis.ml if analysis else {}) or {}
     ret = (analysis.retrieval if analysis else {}) or {}
@@ -117,7 +118,7 @@ def _to_view(r: Incident, vault: dict[str, str], entries, pbs: dict[str, Playboo
         "hyp": llm.get("alternative_explanation") or "",
         "why": llm.get("verdict_explanation") or ml.get("reasoning") or "",
         "sim": f"{best_case['id']} · {round(best_case['score'] * 100)}% similar" if best_case else "No similar past incident",
-        "pb": r.playbook_id or "",
+        "pb": "",
         "steps": (pb.steps if pb else None) or llm.get("recommended_steps") or [],
         "um": True,
         "auto": r.auto_closed,
