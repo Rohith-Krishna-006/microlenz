@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -11,7 +12,8 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.core.security import User, require_analyst, require_pipeline, require_sme
 from app.db.base import incident_session
-from app.db.models import AuditLog, Playbook
+from app.db.models import AuditLog, Playbook, Incident
+from app.services.access import can_access
 from app.pipeline.orchestrator import process_record
 from app.pipeline.sources.base import IncidentSource
 from app.schemas.api import (EscalateIn, IngestIn, IngestOut, NoteIn, OverviewOut, PlaybookOut, ReopenIn, ResolveIn, TransferIn,
@@ -33,7 +35,7 @@ async def health() -> dict:
 # ----------------------------------------------------------------------------- analyst workspace
 @router.get("/analyst/workspace", response_model=WorkspaceOut, tags=["analyst"])
 async def get_workspace(user: User = Depends(require_analyst())) -> WorkspaceOut:
-    return WorkspaceOut(incidents=await workspace.list_incidents())
+    return WorkspaceOut(incidents=await workspace.list_incidents(user))
 
 
 @router.get("/analyst/notifications", tags=["analyst"])
@@ -46,7 +48,7 @@ async def get_notifications(user: User = Depends(require_analyst())) -> list[dic
 @router.get("/analyst/audit-log", tags=["analyst"])
 async def get_audit_log(limit: int = 200, user: User = Depends(require_analyst())) -> list[dict]:
     async with incident_session() as s:
-        rows = (await s.execute(select(AuditLog).order_by(AuditLog.at.desc()).limit(min(limit, 1000)))).scalars()
+        rows = (await s.execute(select(AuditLog).where(AuditLog.actor_oid == user.oid).order_by(AuditLog.at.desc()).limit(max(1, min(limit, 1000))))).scalars()
         return [{"id": str(r.id), "at": int(r.at.timestamp() * 1000), "actor": r.actor_name, "category": r.category,
                  "action": r.action, "target": r.target, "outcome": r.outcome} for r in rows]
 
@@ -54,7 +56,7 @@ async def get_audit_log(limit: int = 200, user: User = Depends(require_analyst()
 # ----------------------------------------------------------------------------- incidents
 @router.get("/incidents/{incident_id}", tags=["incidents"])
 async def get_incident(incident_id: str, user: User = Depends(require_analyst())) -> dict:
-    view = await workspace.get_incident(incident_id)
+    view = await workspace.get_incident(incident_id, user)
     if view is None:
         raise HTTPException(404, "Incident not found")
     return view
@@ -91,7 +93,7 @@ async def get_directory(user: User = Depends(require_analyst())) -> dict:
 async def my_escalations(user: User = Depends(require_sme())) -> list[dict]:
     """Incidents escalated to the signed-in SME or lead - the data for the L2 page (same shape as the workspace)."""
     ids = await actions.escalations_for(user)
-    return [v for v in [await workspace.get_incident(i) for i in ids] if v]
+    return [v for v in [await workspace.get_incident(i, user) for i in ids] if v]
 
 
 @router.post("/incidents/{incident_id}/resolve", status_code=204, tags=["incidents"])
@@ -150,7 +152,21 @@ async def live_stream(request: Request, user: User = Depends(require_analyst()))
                     break
                 finally:
                     pending = None
-                yield f"data: {msg}\n\n"
+                try:
+                    event = json.loads(msg)
+                    if not str(event.get("kind", "")).startswith("incident."):
+                        continue
+                    incident_id = event.get("data", {}).get("id")
+                    if not isinstance(incident_id, str):
+                        continue
+                    async with incident_session() as s:
+                        incident = await s.get(Incident, incident_id)
+                        if incident is None or not can_access(incident, user):
+                            continue
+                    safe_event = json.dumps({"kind": "incident.updated", "data": {"id": incident_id}})
+                    yield f"data: {safe_event}\n\n"
+                except (ValueError, TypeError, AttributeError):
+                    continue
         finally:
             if pending is not None:
                 pending.cancel()
@@ -168,7 +184,17 @@ async def list_playbooks(status: str | None = None, user: User = Depends(require
         q = select(Playbook).order_by(Playbook.created_at)
         if status:
             q = q.where(Playbook.status == status)
-        return [PlaybookOut.model_validate(p, from_attributes=True) for p in (await s.execute(q)).scalars()]
+        rows = (await s.execute(q)).scalars().all()
+        visible = []
+        for p in rows:
+            if p.created_from_incident:
+                incident = await s.get(Incident, p.created_from_incident)
+                if incident is None or not can_access(incident, user):
+                    continue
+            elif p.origin != "kb":
+                continue
+            visible.append(PlaybookOut.model_validate(p, from_attributes=True))
+        return visible
 
 
 @router.post("/playbooks/{playbook_id}/approve", status_code=204, tags=["playbooks"])
@@ -200,5 +226,5 @@ async def ingest(body: IngestIn, user: User = Depends(require_pipeline())) -> In
         elif out.status == "duplicate":
             dups += 1
         else:
-            errors.append(out.detail)
+            errors.append("Incident ingestion failed")
     return IngestOut(created=created, rejected=rejected, duplicates=dups, errors=errors)

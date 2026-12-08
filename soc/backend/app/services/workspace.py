@@ -16,6 +16,7 @@ from app.db.base import incident_session
 from app.db.models import Analysis, HistoricalCase, Incident, Playbook
 from app.privacy.tokenizer import TOKEN_RE, detokenize
 from app.services import vault as vault_svc
+from app.services.access import can_access
 
 SIEM = {"rapid7": ("rapid7", "Rapid7 InsightIDR"), "replay": ("rapid7", "Rapid7 InsightIDR")}
 _KIND_GROUP = {"USER": "Account", "EMAIL": "Account", "PERSON": "Account", "HOST": "Device", "MAC": "Device",
@@ -47,22 +48,23 @@ async def _context() -> tuple[dict[str, Playbook], dict[str, HistoricalCase]]:
     return pbs, cases
 
 
-async def list_incidents(limit: int = 500) -> list[dict]:
+async def list_incidents(user, limit: int = 500) -> list[dict]:
     async with incident_session() as s:
         rows = list((await s.execute(
             select(Incident).options(selectinload(Incident.events), selectinload(Incident.analyses))
             .order_by(Incident.received_at.desc()).limit(limit))).scalars())
+    rows = [r for r in rows if can_access(r, user)]
     vaults = await vault_svc.load([r.id for r in rows])
     entries = {r.id: await vault_svc.entries(r.id) for r in rows}
     pbs, _ = await _context()
     return [_to_view(r, vaults.get(r.id, {}), entries[r.id], pbs) for r in rows]
 
 
-async def get_incident(incident_id: str) -> dict | None:
+async def get_incident(incident_id: str, user) -> dict | None:
     async with incident_session() as s:
         r = (await s.execute(select(Incident).options(selectinload(Incident.events), selectinload(Incident.analyses))
                              .where(Incident.id == incident_id))).scalar_one_or_none()
-    if r is None:
+    if r is None or not can_access(r, user):
         return None
     vaults = await vault_svc.load([r.id])
     pbs, _ = await _context()
@@ -70,7 +72,7 @@ async def get_incident(incident_id: str) -> dict | None:
 
 
 def _to_view(r: Incident, vault: dict[str, str], entries, pbs: dict[str, Playbook], detail: bool = False) -> dict:
-    analysis: Analysis | None = r.analyses[-1] if r.analyses else None
+    analysis: Analysis | None = max(r.analyses, key=lambda a: (a.created_at, a.id)) if r.analyses else None
     llm = (analysis.llm if analysis else {}) or {}
     ml = (analysis.ml if analysis else {}) or {}
     ret = (analysis.retrieval if analysis else {}) or {}

@@ -15,15 +15,18 @@ from app.db.models import HistoricalCase, Incident, Playbook, TicketEvent, Verdi
 from app.privacy.registry import get_registry
 from app.privacy.tokenizer import mask_free_text
 from app.services import audit
+from app.services.access import require_access, can_access, require_idle_pipeline
+from app.core.config import get_settings
 from app.services.live import get_bus
 
 VERDICTS = {"TP": "True Positive", "FP": "False Positive"}
 
 
-async def _load(s, incident_id: str) -> Incident:
-    inc = (await s.execute(select(Incident).where(Incident.id == incident_id))).scalar_one_or_none()
+async def _load(s, incident_id: str, user: User) -> Incident:
+    inc = (await s.execute(select(Incident).where(Incident.id == incident_id).with_for_update())).scalar_one_or_none()
     if inc is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Incident not found")
+    require_access(inc, user)
     return inc
 
 
@@ -46,8 +49,10 @@ async def _finish(incident_id: str, user: User, action: str, verdict_changed: bo
 
 async def claim(incident_id: str, user: User) -> None:
     async with incident_session() as s:
-        inc = await _load(s, incident_id)
+        inc = await _load(s, incident_id, user)
         _require_open(inc)
+        if inc.owner_oid != user.oid:
+            raise HTTPException(403, "Only the assigned owner can claim")
         inc.owner_oid, inc.owner_name, inc.assigned_at = user.oid, user.name, datetime.now(timezone.utc)
         if inc.status == "New":
             inc.status = "In Progress"
@@ -57,10 +62,17 @@ async def claim(incident_id: str, user: User) -> None:
 
 
 async def transfer(incident_id: str, user: User, to_name: str, to_oid: str | None, note: str) -> None:
+    if not user.has(get_settings().role_lead):
+        raise HTTPException(403, "Lead role required for transfer")
+    from app.services.assignment import load_roster
+    target = next((a for a in load_roster() if a.oid and a.oid == to_oid), None)
+    if target is None:
+        raise HTTPException(422, "Select an active analyst by ID")
+    to_name = target.name
     if not note.strip():
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A handoff note is required")
     async with incident_session() as s:
-        inc = await _load(s, incident_id)
+        inc = await _load(s, incident_id, user)
         _require_open(inc)
         inc.owner_oid, inc.owner_name, inc.assigned_at = to_oid, to_name, datetime.now(timezone.utc)
         s.add(TicketEvent(incident_id=incident_id, actor_oid=user.oid, actor_name=user.name,
@@ -75,14 +87,17 @@ async def escalate(incident_id: str, user: User, to_role: str, to_email: str | N
     if not reason.strip():
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A reason is required")
     person = find_person(to_role, to_email, to_name)
-    if person is None:
+    if person is None or not person.oid:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
                             f"Choose an active {to_role} from the directory (config/analysts.yml)")
+    s_cfg = get_settings()
+    if to_role == "Lead" and not user.has(s_cfg.role_sme, s_cfg.role_lead):
+        raise HTTPException(403, "SME or lead role required")
     now = datetime.now(timezone.utc)
     hm = now.hour * 60 + now.minute
     label = f"{person.name} ({to_role})"
     async with incident_session() as s:
-        inc = await _load(s, incident_id)
+        inc = await _load(s, incident_id, user)
         _require_open(inc)
         inc.escalated_to, inc.status = label, "Pending SME Review"
         inc.escalation = {"by": user.name, "by_oid": user.oid, "to": label, "to_role": to_role, "to_name": person.name,
@@ -107,7 +122,7 @@ async def escalations_for(user: User) -> list[str]:
     for r in rows:
         e = r.escalation or {}
         target = Analyst(e.get("to_name") or "", e.get("to_oid") or "", e.get("to_email") or "")
-        if target.matches(user):
+        if target.matches(user) and can_access(r, user):
             out.append(r.id)
     return out
 
@@ -119,7 +134,7 @@ async def reopen(incident_id: str, user: User, reason: str) -> None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Say why the auto-close looks wrong")
     now = datetime.now(timezone.utc)
     async with incident_session() as s:
-        inc = await _load(s, incident_id)
+        inc = await _load(s, incident_id, user)
         if not inc.auto_closed:
             raise HTTPException(status.HTTP_409_CONFLICT, "Only incidents auto-closed by the system can be reopened")
         inc.auto_closed, inc.final_verdict, inc.final_at, inc.final_by_oid = False, None, None, None
@@ -137,7 +152,7 @@ async def add_note(incident_id: str, user: User, text: str) -> None:
     if not text.strip():
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A note is required")
     async with incident_session() as s:
-        await _load(s, incident_id)
+        await _load(s, incident_id, user)
         s.add(TicketEvent(incident_id=incident_id, actor_oid=user.oid, actor_name=user.name, kind="note", text=text.strip()))
         await s.commit()
     await _finish(incident_id, user, "Added analyst note")
@@ -150,8 +165,12 @@ async def resolve(incident_id: str, user: User, verdict: str, notes: str, stage:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A note is required. Say what evidence supports your decision.")
     now = datetime.now(timezone.utc)
     async with incident_session() as s:
-        inc = await _load(s, incident_id)
+        inc = await _load(s, incident_id, user)
         _require_open(inc)
+        require_idle_pipeline(inc)
+        if inc.escalation and not user.has(get_settings().role_sme, get_settings().role_lead):
+            raise HTTPException(403, "Escalated incident requires reviewer")
+        stage = "sme" if user.has(get_settings().role_sme, get_settings().role_lead) else "analyst"
         inc.final_verdict, inc.final_at, inc.final_by_oid, inc.status = verdict, now, user.oid, "Resolved"
         s.add(VerdictEvent(incident_id=incident_id, stage=stage, verdict=verdict, at=now, actor_oid=user.oid))
         s.add(TicketEvent(incident_id=incident_id, actor_oid=user.oid, actor_name=user.name,
@@ -172,6 +191,10 @@ async def approve_playbook(playbook_id: str, user: User) -> None:
         pb = (await s.execute(select(Playbook).where(Playbook.id == playbook_id))).scalar_one_or_none()
         if pb is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Playbook not found")
+        if pb.created_from_incident:
+            await _load(s, pb.created_from_incident, user)
+        else:
+            raise HTTPException(403, "Shared playbook approval unavailable")
         pb.status, pb.approved_by_oid = "approved", user.oid
         await s.commit()
     await audit.record("Playbooks", "Approved generated playbook", playbook_id, user.oid, user.name)

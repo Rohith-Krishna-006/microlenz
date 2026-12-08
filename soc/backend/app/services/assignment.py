@@ -30,11 +30,7 @@ class Analyst:
 
     def matches(self, user) -> bool:
         """Is this the signed-in user? oid first, then e-mail / UPN, then name."""
-        if self.oid and self.oid == getattr(user, "oid", None):
-            return True
-        if self.email and self.email.lower() == (getattr(user, "email", "") or "").lower():
-            return True
-        return bool(self.name) and self.name == getattr(user, "name", None)
+        return bool(self.oid) and self.oid == getattr(user, "oid", None)
 
 
 def _people(section: str, path: Path | None = None) -> list[Analyst]:
@@ -67,7 +63,7 @@ def find_person(role: str, email: str | None, name: str | None) -> Analyst | Non
 
 async def next_analyst(s: AsyncSession) -> Analyst | None:
     """Pick the next analyst and advance the cursor (call inside the transaction that saves the incident)."""
-    roster = load_roster()
+    roster = [a for a in load_roster() if a.oid]
     if not roster:
         return None
     cur = (await s.execute(select(AssignmentCursor).where(AssignmentCursor.id == CURSOR_ID).with_for_update())).scalar_one_or_none()
@@ -96,7 +92,7 @@ async def assigned_notifications(user) -> list[dict]:
     tz = ZoneInfo(get_settings().timezone)
     async with incident_session() as s:
         rows = (await s.execute(
-            select(Incident).where(or_(Incident.owner_oid == user.oid, Incident.owner_name == user.name),
+            select(Incident).where(Incident.owner_oid == user.oid,
                                    Incident.assigned_at >= since)
             .order_by(Incident.assigned_at.desc()).limit(50))).scalars().all()
     out = []

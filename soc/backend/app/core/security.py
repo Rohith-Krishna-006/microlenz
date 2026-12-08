@@ -151,8 +151,12 @@ async def current_user(
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 
+    oid = claims.get("oid") or claims.get("sub")
+    roles = claims.get("roles", [])
+    if not isinstance(oid, str) or not oid.strip() or not isinstance(roles, list) or any(not isinstance(r, str) for r in roles):
+        raise HTTPException(401, "Invalid identity claims")
     return User(
-        oid=claims.get("oid") or claims.get("sub", ""),
+        oid=oid,
         name=claims.get("name")
         or claims.get("preferred_username", ""),
         roles=set(claims.get("roles", [])),
@@ -202,4 +206,4 @@ def require_sme():
 
 def require_pipeline():
     s = get_settings()
-    return require_roles(s.role_service, s.role_lead)
+    return require_roles(s.role_service)
