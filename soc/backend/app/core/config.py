@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     role_analyst: str = "SOC.Analyst"
     role_sme: str = "SOC.SME"
     role_lead: str = "SOC.Lead"
+    role_admin: str = "SOC.Admin"
+    role_manager: str = "SOC.Manager"
     role_service: str = "SOC.Pipeline"
     dev_user_name: str = "Anika"
     dev_user_email: str = "anika@microlenz.example"

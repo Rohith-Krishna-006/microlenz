@@ -72,6 +72,10 @@ def _decode(token: str) -> dict:
 
         role_map = {
             "Analyst": s.role_analyst,
+            "SME": s.role_sme,
+            "SOC Lead": s.role_lead,
+            "Manager": s.role_manager,
+            "Admin": s.role_admin,
         }
 
         claims["roles"] = [

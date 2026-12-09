@@ -272,18 +272,21 @@ async def policy() -> PasswordPolicy:
 @router.get("/roles", response_model=list[str])
 async def roles() -> list[str]:
     """Roles a person can pick when signing up."""
-    return get_settings().signup_roles
+    # Public signup cannot grant a privileged role, even if misconfigured.
+    return [role for role in get_settings().signup_roles if role == "Analyst"]
 
 
 @router.post("/register", response_model=TokenOut, status_code=status.HTTP_201_CREATED)
 async def register(body: RegisterIn, db: DB) -> TokenOut:
     s = get_settings()
-    if body.role not in s.signup_roles:
+    if body.role != "Analyst" or body.role not in s.signup_roles:
         raise HTTPException(422, "Choose a valid role.")
     if not password_ok(body.password, current_policy()):
         raise HTTPException(422, "Your password doesn't meet all the rules.")
     email, name = body.email.lower(), f"{body.first_name.strip()} {body.last_name.strip()}"
-    if s.dev_auth_bypass or db is None:
+    if db is None and not s.dev_auth_bypass:
+        raise HTTPException(503, "Authentication storage is unavailable.")
+    if s.dev_auth_bypass:
         return TokenOut(access_token="dev-token", user=MeOut(id="dev-user", email=email, name=name, roles=[body.role]))
     if (await db.execute(select(User.id).where(User.email == email))).first():
         raise HTTPException(409, "An account with this email already exists. Sign in instead.")
@@ -301,7 +304,9 @@ async def register(body: RegisterIn, db: DB) -> TokenOut:
 @router.post("/login", response_model=TokenOut)
 async def login(body: LoginIn, db: DB) -> TokenOut:
     s = get_settings()
-    if s.dev_auth_bypass or db is None:
+    if db is None and not s.dev_auth_bypass:
+        raise HTTPException(503, "Authentication storage is unavailable.")
+    if s.dev_auth_bypass:
         return TokenOut(access_token="dev-token", user=MeOut(
             id="dev-user", email=s.dev_user_email, name=s.dev_user_name, roles=s.dev_user_roles))
     user = (await db.execute(select(User).where(User.email == body.email.lower()))).scalar_one_or_none()
