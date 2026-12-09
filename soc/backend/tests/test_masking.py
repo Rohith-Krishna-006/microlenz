@@ -80,3 +80,22 @@ def test_boundary_check_fails_closed(samples, registry):
     tampered = dict(res.masked, description=res.masked["description"] + " j.mehta@vertex-logistics.example")
     with pytest.raises(MaskingError):
         assert_clean(tampered, res.vault, registry)
+
+
+@pytest.mark.parametrize("contents", [None, "clients: []\n", "clients: [{name: ''}]\n"])
+def test_production_registry_fails_closed(tmp_path, monkeypatch, contents):
+    from app.core.config import get_settings
+    from app.privacy.registry import get_registry
+    path = tmp_path / "clients.yml"
+    if contents is not None:
+        path.write_text(contents, encoding="utf-8")
+    settings = get_settings()
+    with monkeypatch.context() as mp:
+        mp.setattr(settings, "environment", "production")
+        mp.setattr(settings, "client_registry_file", path)
+        get_registry.cache_clear()
+        try:
+            with pytest.raises(RuntimeError, match="Client privacy registry"):
+                get_registry()
+        finally:
+            get_registry.cache_clear()

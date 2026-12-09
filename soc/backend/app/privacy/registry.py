@@ -55,4 +55,8 @@ class ClientRegistry:
 
 @lru_cache
 def get_registry() -> ClientRegistry:
-    return ClientRegistry.load(get_settings().client_registry_file)
+    settings = get_settings()
+    registry = ClientRegistry.load(settings.client_registry_file)
+    if settings.environment == "production" and (not registry.clients or any(not c.name.strip() for c in registry.clients)):
+        raise RuntimeError("Client privacy registry is missing, empty or invalid")
+    return registry

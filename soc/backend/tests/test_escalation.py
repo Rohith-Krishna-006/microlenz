@@ -5,21 +5,20 @@ import pytest
 from app.core.config import get_settings
 from app.main import app
 from app.pipeline import orchestrator
-from app.pipeline.sources.base import IncidentSource
 
 
-class _Src(IncidentSource):
-    name = "replay"
-
-    async def fetch_new(self):
-        return []
-
-
-@pytest.fixture(scope="module")
-async def incident_id(stores, samples):
-    rec = dict(next(r for r in samples if r.get("source_ref") == "TEST-PII-1"), source_ref="TEST-ESC-1")
-    out = await orchestrator.process_record(rec, _Src())
-    assert out.status == "created", out.detail
+@pytest.fixture
+async def incident_id(stores, samples, verified_source, verified_record):
+    from sqlalchemy import delete
+    from app.db.base import incident_session
+    from app.db.models import AssignmentCursor
+    from uuid import uuid4
+    async with incident_session() as s:
+        await s.execute(delete(AssignmentCursor))
+        await s.commit()
+    rec = dict(next(r for r in samples if r.get("source_ref") == "TEST-PII-1"), source_ref=f"TEST-ESC-{uuid4().hex}")
+    out = await orchestrator.process_record(verified_record(rec), verified_source)
+    assert out.status == "created" and out.detail == "queued", out.detail
     return out.incident_id
 
 
@@ -56,10 +55,17 @@ async def test_escalate_to_named_sme_routes_to_their_page(api, incident_id, monk
     assert (await api.get("/sme/escalations")).status_code == 403
 
 
-async def test_escalate_to_lead_and_unknown_person(api, incident_id):
-    ok = await api.post(f"/incidents/{incident_id}/escalate", json={
-        "to_role": "Lead", "to_email": "vikram.rao@microlenz.example", "reason": "Client impact"})
-    assert ok.status_code == 204
-    bad = await api.post(f"/incidents/{incident_id}/escalate", json={
-        "to_role": "SME", "to_email": "nobody@evil.example", "reason": "x"})
-    assert bad.status_code == 422
+async def test_escalate_to_lead_and_unknown_person(api, incident_id, monkeypatch):
+    path = f"/incidents/{incident_id}/escalate"
+    lead = {"to_role": "Lead", "to_email": "vikram.rao@microlenz.example", "reason": "Client impact"}
+    bad = await api.post(path, json={"to_role": "SME", "to_email": "nobody@evil.example", "reason": "x"})
+    assert bad.status_code == 422, bad.text
+    forbidden = await api.post(path, json=lead)
+    assert forbidden.status_code == 403, forbidden.text
+    first = await api.post(path, json={"to_role": "SME", "to_email": "kavya.menon@microlenz.example", "reason": "Technical review"})
+    assert first.status_code == 204, first.text
+    _as(monkeypatch, "Kavya Menon", "kavya.menon@microlenz.example", ["SOC.SME"])
+    ok = await api.post(path, json=lead)
+    assert ok.status_code == 204, ok.text
+    _as(monkeypatch, "Vikram Rao", "vikram.rao@microlenz.example", ["SOC.Lead"])
+    assert incident_id in [i["id"] for i in (await api.get("/sme/escalations")).json()]

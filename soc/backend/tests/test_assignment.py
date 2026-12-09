@@ -15,11 +15,11 @@ def _roster(tmp_path, names, inactive=()):
     return p
 
 
-async def _pick(n):
+async def _pick(n, tenant_id):
     out = []
     for _ in range(n):
         async with incident_session() as s:
-            a = await assignment.next_analyst(s)
+            a = await assignment.next_analyst(s, tenant_id, scoped_cursor=True)
             await s.commit()
         out.append(a.name if a else None)
     return out
@@ -32,19 +32,24 @@ async def fresh_cursor(stores, monkeypatch, tmp_path):
     return lambda *a, **k: monkeypatch.setattr(get_settings(), "analyst_roster_file", _roster(tmp_path, *a, **k))
 
 
-async def test_ten_analysts_rotate(fresh_cursor):
+async def test_ten_analysts_rotate(fresh_cursor, tenant_id):
     names = [f"A{i}" for i in range(1, 11)]
     fresh_cursor(names)
-    assert await _pick(23) == names + names + names[:3]  # 11th goes back to A1
+    assert await _pick(23, tenant_id) == names + names + names[:3]  # 11th goes back to A1
 
 
-async def test_inactive_skipped_and_roster_changes(fresh_cursor):
+async def test_inactive_skipped_and_roster_changes(fresh_cursor, tenant_id):
     fresh_cursor(["Anika", "Rahul", "Meera"], inactive=["Rahul"])
-    assert await _pick(3) == ["Anika", "Meera", "Anika"]
+    assert await _pick(3, tenant_id) == ["Anika", "Meera", "Anika"]
     fresh_cursor(["Anika", "Rahul", "Meera"])          # Rahul back on shift
-    assert await _pick(3) == ["Rahul", "Meera", "Anika"]  # continues after Anika
+    assert await _pick(3, tenant_id) == ["Rahul", "Meera", "Anika"]  # continues after Anika
 
 
-async def test_empty_roster_leaves_unassigned(fresh_cursor):
+async def test_empty_roster_leaves_unassigned(fresh_cursor, tenant_id):
     fresh_cursor([])
-    assert await _pick(1) == [None]
+    assert await _pick(1, tenant_id) == [None]
+
+
+async def test_other_tenant_analyst_is_excluded(fresh_cursor, tenant_id):
+    fresh_cursor(["Outside", "Anika"])
+    assert await _pick(3, tenant_id) == ["Anika"] * 3
