@@ -17,7 +17,7 @@ from app.privacy.tokenizer import mask_free_text
 from app.services import audit
 from app.services.access import require_access, can_access, require_idle_pipeline
 from app.services.tenant_access import require_member, is_member, active_tenant_for_incident
-from app.services.tenant_knowledge import ORIGIN, stamp_new, scoped
+from app.services.tenant_knowledge import ORIGIN, scoped
 from app.privacy.tokenizer import TOKEN_RE
 from app.core.config import get_settings
 from app.services.live import get_bus
@@ -185,10 +185,9 @@ async def resolve(incident_id: str, user: User, verdict: str, notes: str, stage:
         if old is not None and (await s.execute(scoped(HistoricalCase, tenant_id).where(HistoricalCase.id == case_id))).scalar_one_or_none() is None:
             raise HTTPException(409, "Knowledge provenance conflict")
         if inc.masking_status == "ok":
-            await s.merge(HistoricalCase(id=case_id, title=TOKEN_RE.sub("[entity]", inc.title),
+            await s.merge(HistoricalCase(id=case_id, tenant_id=tenant_id, title=TOKEN_RE.sub("[entity]", inc.title),
                 summary="Tenant incident resolved by an authorized reviewer.", steps_followed=[],
                 verdict=verdict, playbook_id=None, outcome=f"Resolved as {VERDICTS[verdict]}.", origin=ORIGIN))
-            await stamp_new(s, HistoricalCase, case_id, tenant_id)
         await s.commit()
     await _finish(incident_id, user, f"Resolved incident as {VERDICTS[verdict]}", verdict_changed=True)
 

@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 from app.db.models import Playbook, HistoricalCase
-from app.services.tenant_knowledge import scoped, load_knowledge, stamp_new, visible_analysis, member_playbooks
+from app.services.tenant_knowledge import scoped, load_knowledge, visible_analysis, member_playbooks
 
 
 def session(*rows):
@@ -47,18 +47,15 @@ def test_approved_only_retrieval():
     assert 'approved' in q.compile().params.values()
 
 
-def test_stamp_transaction_and_conflict():
+def test_tenant_id_present_on_insert():
+    from sqlalchemy.dialects import postgresql
+    from app.db.models import Incident
     tenant = uuid4()
-    s = session([])
-    asyncio.run(stamp_new(s, Playbook, 'PB-X', tenant))
-    s.flush.assert_awaited_once()
-    assert s.execute.call_args.args[1]['tenant'] == tenant
-    assert 'tenant_id IS NULL OR tenant_id = :tenant' in str(s.execute.call_args.args[0])
-    s = session([])
-    result = Mock(rowcount=0)
-    s.execute = AsyncMock(return_value=result)
-    with pytest.raises(RuntimeError):
-        asyncio.run(stamp_new(s, HistoricalCase, 'HC-X', tenant))
+    for model in (Incident, Playbook, HistoricalCase):
+        stmt = model.__table__.insert().values(id='test', tenant_id=tenant)
+        compiled = stmt.compile(dialect=postgresql.dialect())
+        assert compiled.params['tenant_id'] == tenant
+        assert 'tenant_id' in str(compiled)
 
 
 @pytest.mark.parametrize('marker,expected', [('legacy', False), ('other', False), ('same', True)])
@@ -95,15 +92,14 @@ def test_two_tenant_sql_filter():
     with engine.begin() as conn:
         conn.execute(text("ATTACH DATABASE ':memory:' AS public"))
         conn.execute(text('CREATE TABLE public.soc_tenants (id TEXT, active BOOLEAN)'))
-        conn.execute(text("INSERT INTO public.soc_tenants VALUES ('A',1),('B',1),('C',0)"))
+        a, b, c = uuid4(), uuid4(), uuid4()
+        conn.execute(text('INSERT INTO public.soc_tenants VALUES (:a,1),(:b,1),(:c,0)'), {'a': a.hex, 'b': b.hex, 'c': c.hex})
         Playbook.__table__.create(conn)
-        conn.execute(text('ALTER TABLE playbooks ADD COLUMN tenant_id TEXT'))
         with Session(bind=conn) as s:
-            for key, tenant, origin in [('a','A','tenant_v1'),('b','B','tenant_v1'),('old','A','generated'),('none',None,'tenant_v1'),('inactive','C','tenant_v1')]:
-                s.add(Playbook(id=key, name=key, origin=origin, status='approved'))
+            for key, tenant, origin in [('a',a,'tenant_v1'),('b',b,'tenant_v1'),('old',a,'generated'),('none',None,'tenant_v1'),('inactive',c,'tenant_v1')]:
+                s.add(Playbook(id=key, tenant_id=tenant, name=key, origin=origin, status='approved'))
                 s.flush()
-                s.execute(text('UPDATE playbooks SET tenant_id=:t WHERE id=:i'), {'t':tenant,'i':key})
-            assert [p.id for p in s.execute(scoped(Playbook, 'A')).scalars()] == ['a']
-            assert [p.id for p in s.execute(scoped(Playbook, 'B')).scalars()] == ['b']
-            assert list(s.execute(scoped(Playbook, 'C')).scalars()) == []
+            assert [p.id for p in s.execute(scoped(Playbook, a.hex)).scalars()] == ['a']
+            assert [p.id for p in s.execute(scoped(Playbook, b.hex)).scalars()] == ['b']
+            assert list(s.execute(scoped(Playbook, c.hex)).scalars()) == []
     engine.dispose()

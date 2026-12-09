@@ -27,17 +27,6 @@ async def load_knowledge(s, tenant_id):
             [{k: getattr(c, k) for k in ('id', 'title', 'summary', 'steps_followed', 'outcome', 'playbook_id')} for c in cases])
 
 
-async def stamp_new(s, model, row_id, tenant_id):
-    if tenant_id is None or model not in (Playbook, HistoricalCase):
-        raise ValueError('Invalid knowledge scope')
-    await s.flush()
-    result = await s.execute(text(f'UPDATE public.{model.__tablename__} SET tenant_id = :tenant '
-                                  'WHERE id = :id AND origin = :origin AND (tenant_id IS NULL OR tenant_id = :tenant)'),
-                             {'tenant': tenant_id, 'id': row_id, 'origin': ORIGIN})
-    if result.rowcount != 1:
-        raise RuntimeError('Knowledge provenance conflict')
-
-
 async def visible_analysis(s, incident_id, tenant_id):
     if tenant_id is None:
         return None

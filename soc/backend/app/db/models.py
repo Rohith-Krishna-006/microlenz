@@ -6,8 +6,9 @@ the encrypted raw payload.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from uuid import UUID
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import IncidentBase, OverviewBase, RawBase
@@ -71,6 +72,8 @@ class RejectedRecord(RawBase):
 # =============================================================================
 class Incident(IncidentBase):
     __tablename__ = "incidents"
+
+    tenant_id: Mapped[UUID | None] = mapped_column(Uuid, nullable=True)
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     source: Mapped[str] = mapped_column(String(32))
@@ -169,6 +172,8 @@ class Playbook(IncidentBase):
 
     __tablename__ = "playbooks"
 
+    tenant_id: Mapped[UUID | None] = mapped_column(Uuid, nullable=True)
+
     id: Mapped[str] = mapped_column(String(48), primary_key=True)
     name: Mapped[str] = mapped_column(String(256))
     applies_to: Mapped[list] = mapped_column(JSON, default=list)
@@ -185,6 +190,8 @@ class HistoricalCase(IncidentBase):
     """Resolved incidents used as RAG history (masked). Seeded from the KB, grows with every resolution."""
 
     __tablename__ = "historical_cases"
+
+    tenant_id: Mapped[UUID | None] = mapped_column(Uuid, nullable=True)
 
     id: Mapped[str] = mapped_column(String(48), primary_key=True)
     title: Mapped[str] = mapped_column(Text)

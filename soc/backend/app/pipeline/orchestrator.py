@@ -39,7 +39,7 @@ from app.privacy.registry import get_registry
 from app.privacy.tokenizer import MaskingError, mask_incident, strip_hint
 from app.services import assignment, vault
 from app.services.tenant_access import active_tenant_for_incident
-from app.services.tenant_knowledge import ORIGIN, load_knowledge, stamp_new, scoped
+from app.services.tenant_knowledge import ORIGIN, load_knowledge, scoped
 from app.privacy.tokenizer import TOKEN_RE
 from app.services.ids import next_incident_id
 from app.services.live import get_bus
@@ -117,12 +117,7 @@ async def _process(record: dict[str, Any], source: IncidentSource) -> Outcome:
         from app.services.tenant_access import resolve_pull_tenant
         tenant_id = await resolve_pull_tenant(s, source, record)
         incident_id = await next_incident_id(s)
-        s.add(RawIncident(id=incident_id, source=source.name, source_ref=ref,
-                          received_at=received, payload_encrypted=encrypt(json.dumps(record, default=str)), gateway={}))
-        for token, (kind, value, hint) in vault_map.items():
-            s.add(VaultEntry(incident_id=incident_id, token=strip_hint(token), kind=kind,
-                             hint=hint, value_encrypted=encrypt(value)))
-        inc = Incident(id=incident_id, source=source.name, source_ref=ref,
+        inc = Incident(id=incident_id, tenant_id=tenant_id, source=source.name, source_ref=ref,
                        source_url=source.link_for(record), received_at=received,
                        raised_at=_parse_ts(canonical.get("timestamp")),
                        title=str(masked.get("title") or "[WITHHELD] Security alert received"),
@@ -140,9 +135,11 @@ async def _process(record: dict[str, Any], source: IncidentSource) -> Outcome:
             inc.owner_oid, inc.owner_name, inc.assigned_at = analyst.oid or None, analyst.name, received
         s.add(inc)
         await s.flush()
-        if tenant_id is not None:
-            await s.execute(text("UPDATE public.incidents SET tenant_id = :tenant WHERE id = :id"),
-                            {"tenant": tenant_id, "id": incident_id})
+        s.add(RawIncident(id=incident_id, source=source.name, source_ref=ref,
+                          received_at=received, payload_encrypted=encrypt(json.dumps(record, default=str)), gateway={}))
+        for token, (kind, value, hint) in vault_map.items():
+            s.add(VaultEntry(incident_id=incident_id, token=strip_hint(token), kind=kind,
+                             hint=hint, value_encrypted=encrypt(value)))
         s.add(TicketEvent(incident_id=incident_id, text=("Alert received; AI analysis queued" if masking_ok else "Alert received; privacy review required") if tenant_id is not None else "Alert received; tenant provenance review required"))
         await s.commit()
         owner = inc.owner_name
@@ -364,10 +361,10 @@ async def _draft_playbook(s, incident_id: str, masked_title: str, llm: dict, ten
     # Generic review steps are deliberately used instead of copying incident-specific LLM output.
     steps = ["Review the incident evidence", "Confirm with the affected party",
              "Contain if malicious", "Document the outcome"]
-    s.add(Playbook(id=pb_id, name=title, applies_to=[title], steps=steps,
+    s.add(Playbook(id=pb_id, tenant_id=tenant_id, name=title, applies_to=[title], steps=steps,
                    reasoning="Generated for a new incident type. Requires SME review.",
                    status="draft", origin=ORIGIN, created_from_incident=incident_id))
-    await stamp_new(s, Playbook, pb_id, tenant_id)
+    await s.flush()
     return pb_id
 
 
