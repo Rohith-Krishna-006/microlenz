@@ -27,7 +27,13 @@ async def lifespan(app: FastAPI):
     stores = get_stores()
     if s.storage_backend == "sqlite":
         await stores.create_all()  # Supabase/PostgreSQL: run `alembic upgrade head` instead
-    await seed_knowledge_if_empty()
+    if s.restricted_ingestion and not s.restricted_workflow_writes:
+        raise RuntimeError("Restricted ingestion requires restricted worker writes")
+    if s.restricted_workflow_writes or s.restricted_ingestion:
+        if stores.restricted_reads is None or s.analysis_queue_mode != "redis":
+            raise RuntimeError("Restricted writes require the restricted DB connection and Redis coordinator")
+    if not (s.restricted_workflow_writes or s.restricted_ingestion):
+        await seed_knowledge_if_empty()
     _require_shared_db()
     if s.analysis_queue_mode == "redis":
         from app.pipeline.redis_worker import queue_url, run_redis_worker

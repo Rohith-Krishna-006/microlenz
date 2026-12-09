@@ -28,6 +28,7 @@ from sqlalchemy import func, select, text, update
 from app.core.config import get_settings
 from app.db.base import incident_session, raw_session, get_stores
 from app.services.restricted_writes import worker_write
+from app.services.restricted_ingestion import ingestion_write, duplicate_or_raw
 from app.db.models import (Analysis, HistoricalCase, Incident, Playbook, RawIncident, RejectedRecord, TicketEvent,
                            VerdictEvent, VaultEntry)
 from app.pipeline import classifier, enrichment, gateway, retrieval
@@ -42,7 +43,6 @@ from app.services import assignment, vault
 from app.services.tenant_access import active_tenant_for_incident
 from app.services.tenant_knowledge import ORIGIN, load_knowledge, scoped, restricted_incident_knowledge
 from app.privacy.tokenizer import TOKEN_RE
-from app.services.ids import next_incident_id
 from app.services.live import get_bus
 
 log = logging.getLogger(__name__)
@@ -94,13 +94,12 @@ async def _process(record: dict[str, Any], source: IncidentSource) -> Outcome:
     ref = str(canonical["source_ref"])
     # Do not classify, enrich or call an LLM on the ingestion path.
     # Check existing records before masking repeated Rapid7 polls.
-    async with incident_session() as s:
-        existing = (await s.execute(select(Incident.id).where(Incident.source == source.name, Incident.source_ref == ref))).scalar_one_or_none()
-        if existing:
-            return Outcome("duplicate", existing)
-        raw_id = (await s.execute(select(RawIncident.id).where(RawIncident.source == source.name, RawIncident.source_ref == ref))).scalar_one_or_none()
-        if raw_id:
-            return Outcome("error", raw_id, "Legacy raw-only record: reconcile before reimport")
+    if not get_settings().restricted_ingestion:
+        async with incident_session() as s:
+            duplicate = await duplicate_or_raw(s, source.name, ref)
+            if duplicate:
+                status, existing_id = duplicate
+                return Outcome(status, existing_id, "Legacy raw-only record: reconcile before reimport" if status == "error" else "")
     masking_ok = True
     try:
         res = await _compute(mask_incident, canonical, get_registry())
@@ -114,10 +113,10 @@ async def _process(record: dict[str, Any], source: IncidentSource) -> Outcome:
         masked, vault_map = {}, {}
     received = datetime.now(timezone.utc)
     # Same DB, same transaction: no raw-only gap on new ingestions.
-    async with incident_session() as s:
-        from app.services.tenant_access import resolve_pull_tenant
-        tenant_id = await resolve_pull_tenant(s, source, record)
-        incident_id = await next_incident_id(s)
+    async with ingestion_write(source, record, ref) as (s, tenant_id, incident_id, duplicate):
+        if duplicate:
+            status, existing_id = duplicate
+            return Outcome(status, existing_id, "Legacy raw-only record: reconcile before reimport" if status == "error" else "")
         inc = Incident(id=incident_id, tenant_id=tenant_id, source=source.name, source_ref=ref,
                        source_url=source.link_for(record), received_at=received,
                        raised_at=_parse_ts(canonical.get("timestamp")),
@@ -131,7 +130,7 @@ async def _process(record: dict[str, Any], source: IncidentSource) -> Outcome:
                        status="New", ai_verdict="NR", ai_confidence=0.0,
                        masking_status="ok" if masking_ok else "failed",
                        pipeline_status=("pending" if masking_ok else "failed") if tenant_id is not None else "review")
-        analyst = await assignment.next_analyst(s, tenant_id)
+        analyst = await assignment.next_analyst(s, tenant_id, scoped_cursor=True) if get_settings().restricted_ingestion else await assignment.next_analyst(s, tenant_id)
         if analyst:
             inc.owner_oid, inc.owner_name, inc.assigned_at = analyst.oid or None, analyst.name, received
         s.add(inc)
@@ -142,7 +141,6 @@ async def _process(record: dict[str, Any], source: IncidentSource) -> Outcome:
             s.add(VaultEntry(incident_id=incident_id, token=strip_hint(token), kind=kind,
                              hint=hint, value_encrypted=encrypt(value)))
         s.add(TicketEvent(incident_id=incident_id, text=("Alert received; AI analysis queued" if masking_ok else "Alert received; privacy review required") if tenant_id is not None else "Alert received; tenant provenance review required"))
-        await s.commit()
         owner = inc.owner_name
     await _notify("incident.created", {"id": incident_id, "received_at": received.isoformat(), "owner": owner})
     return Outcome("created", incident_id, ("queued" if masking_ok else "privacy_review") if tenant_id is not None else "tenant_review")
@@ -398,7 +396,7 @@ async def run_poller(source: IncidentSource) -> None:
             if outcomes:
                 summary = {k: sum(o.status == k for o in outcomes) for k in ("created", "rejected", "duplicate", "error")}
                 log.info("Source %s: %s", source.name, summary)
-                if summary["created"]:
+                if summary["created"] and not get_settings().restricted_workflow_writes and not get_settings().restricted_ingestion:
                     from app.services.overview import compute_snapshot
                     try:
                         await compute_snapshot(use_llm=False)  # fast counts; no LLM on ingestion path

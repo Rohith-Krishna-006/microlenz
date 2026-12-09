@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     # Leave empty until membership policies and restricted login are validated.
     restricted_read_db_url: str = ""
     restricted_workflow_writes: bool = False
+    restricted_ingestion: bool = False
 
     # ---- Privacy --------------------------------------------------------------
     # Fernet key used to encrypt vault values and raw payloads. Generated into data/.vault_key if empty (dev only).

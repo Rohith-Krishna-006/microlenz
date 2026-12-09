@@ -61,16 +61,18 @@ def find_person(role: str, email: str | None, name: str | None) -> Analyst | Non
     return None
 
 
-async def next_analyst(s: AsyncSession, tenant_id=None) -> Analyst | None:
+async def next_analyst(s: AsyncSession, tenant_id=None, *, scoped_cursor=False) -> Analyst | None:
     """Pick the next analyst and advance the cursor (call inside the transaction that saves the incident)."""
     from app.services.tenant_access import tenant_member_oids
     allowed = await tenant_member_oids(s, tenant_id)
     roster = [a for a in load_roster() if a.oid and a.oid in allowed]
     if not roster:
         return None
-    cur = (await s.execute(select(AssignmentCursor).where(AssignmentCursor.id == CURSOR_ID).with_for_update())).scalar_one_or_none()
+    from uuid import UUID
+    cursor_id = UUID(str(tenant_id)).hex if scoped_cursor else CURSOR_ID
+    cur = (await s.execute(select(AssignmentCursor).where(AssignmentCursor.id == cursor_id).with_for_update())).scalar_one_or_none()
     if cur is None:
-        cur = AssignmentCursor(id=CURSOR_ID, position=-1)
+        cur = AssignmentCursor(id=cursor_id, position=-1)
         s.add(cur)
     # Continue after whoever got the last incident, even if the roster changed since.
     oids = [a.oid for a in roster]
