@@ -26,7 +26,7 @@ from typing import Any
 from sqlalchemy import func, select, text, update
 
 from app.core.config import get_settings
-from app.db.base import incident_session, raw_session
+from app.db.base import incident_session, raw_session, get_stores
 from app.db.models import (Analysis, HistoricalCase, Incident, Playbook, RawIncident, RejectedRecord, TicketEvent,
                            VerdictEvent, VaultEntry)
 from app.pipeline import classifier, enrichment, gateway, retrieval
@@ -39,7 +39,7 @@ from app.privacy.registry import get_registry
 from app.privacy.tokenizer import MaskingError, mask_incident, strip_hint
 from app.services import assignment, vault
 from app.services.tenant_access import active_tenant_for_incident
-from app.services.tenant_knowledge import ORIGIN, load_knowledge, scoped
+from app.services.tenant_knowledge import ORIGIN, load_knowledge, scoped, restricted_incident_knowledge
 from app.privacy.tokenizer import TOKEN_RE
 from app.services.ids import next_incident_id
 from app.services.live import get_bus
@@ -259,8 +259,12 @@ async def _analyse(record, source_name, canonical, ref, incident_id, received, g
 
     # 5. Hybrid RAG over masked history
     t = time.perf_counter()
-    async with incident_session() as s:
-        pbs, cases = await load_knowledge(s, tenant_id)
+    restricted = get_stores().restricted_reads
+    if restricted is not None:
+        pbs, cases = await restricted_incident_knowledge(restricted, incident_id, tenant_id)
+    else:
+        async with incident_session() as s:
+            pbs, cases = await load_knowledge(s, tenant_id)
     ctx = await _compute(retrieval.retrieve, masked, pbs, cases, include_documents=False)
     timings["retrieval"] = _ms(t)
 

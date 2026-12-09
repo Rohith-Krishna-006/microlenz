@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     # Overview store: rolling 24-hour SOC snapshots.
     overview_db_url: str = f"sqlite+aiosqlite:///{BASE_DIR / 'data' / 'overview.db'}"
 
+    # Optional dedicated PostgreSQL login for migrated read paths only.
+    # Leave empty until membership policies and restricted login are validated.
+    restricted_read_db_url: str = ""
+
     # ---- Privacy --------------------------------------------------------------
     # Fernet key used to encrypt vault values and raw payloads. Generated into data/.vault_key if empty (dev only).
     vault_key: str = ""

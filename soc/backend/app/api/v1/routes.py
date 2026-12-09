@@ -11,11 +11,11 @@ from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.core.security import User, require_analyst, require_pipeline, require_sme
-from app.db.base import incident_session
+from app.db.base import incident_session, get_stores
 from app.db.models import AuditLog, Playbook, Incident
 from app.services.access import can_access
 from app.services.tenant_access import is_member, shared_membership
-from app.services.tenant_knowledge import member_playbooks
+from app.services.tenant_knowledge import member_playbooks, restricted_member_playbooks
 from app.pipeline.orchestrator import process_record
 from app.pipeline.sources.base import IncidentSource
 from app.schemas.api import (EscalateIn, IngestIn, IngestOut, NoteIn, OverviewOut, PlaybookOut, ReopenIn, ResolveIn, TransferIn,
@@ -200,9 +200,13 @@ async def live_stream(request: Request, user: User = Depends(require_analyst()))
 # ----------------------------------------------------------------------------- playbooks
 @router.get("/playbooks", response_model=list[PlaybookOut], tags=["playbooks"])
 async def list_playbooks(status: str | None = None, user: User = Depends(require_analyst())) -> list[PlaybookOut]:
-    async with incident_session() as s:
-        rows = await member_playbooks(s, user.oid, status)
-        return [PlaybookOut(**{k: getattr(p, k) for k in PlaybookOut.model_fields}) for p in rows]
+    restricted = get_stores().restricted_reads
+    if restricted is not None:
+        rows = await restricted_member_playbooks(restricted, user.oid, status)
+    else:
+        async with incident_session() as s:
+            rows = await member_playbooks(s, user.oid, status)
+    return [PlaybookOut(**{k: getattr(p, k) for k in PlaybookOut.model_fields}) for p in rows]
 
 
 @router.post("/playbooks/{playbook_id}/approve", status_code=204, tags=["playbooks"])

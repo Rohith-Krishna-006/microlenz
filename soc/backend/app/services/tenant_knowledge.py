@@ -46,3 +46,18 @@ async def member_playbooks(s, oid, status=None):
     if status is not None:
         q = q.where(Playbook.status == status)
     return list((await s.execute(q.order_by(Playbook.id))).scalars())
+
+
+async def restricted_member_playbooks(session_factory, oid, status=None):
+    from app.db.tenant_context import member_tenant_ids, member_transaction
+    rows = []
+    for tenant in await member_tenant_ids(session_factory, oid):
+        async with member_transaction(session_factory, tenant, oid) as session:
+            rows.extend(await member_playbooks(session, oid, status))
+    return sorted(rows, key=lambda p: p.id)
+
+
+async def restricted_incident_knowledge(session_factory, incident_id, tenant_id):
+    from app.db.tenant_context import incident_transaction
+    async with incident_transaction(session_factory, tenant_id, incident_id) as session:
+        return await load_knowledge(session, tenant_id)

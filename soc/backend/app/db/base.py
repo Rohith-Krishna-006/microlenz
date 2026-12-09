@@ -81,6 +81,13 @@ class Stores:
         self.raw = async_sessionmaker(self.raw_engine, expire_on_commit=False)
         self.incidents = async_sessionmaker(self.incident_engine, expire_on_commit=False)
         self.overview = async_sessionmaker(self.overview_engine, expire_on_commit=False)
+        self.restricted_read_engine = None
+        self.restricted_reads = None
+        if s.restricted_read_db_url:
+            if s.storage_backend != "supabase" or not s.restricted_read_db_url.startswith("postgresql+asyncpg://"):
+                raise ValueError("Restricted read connection requires Supabase PostgreSQL/asyncpg")
+            self.restricted_read_engine = _make_engine(s.restricted_read_db_url)
+            self.restricted_reads = async_sessionmaker(self.restricted_read_engine, expire_on_commit=False)
 
     async def create_all(self) -> None:
         """Development convenience; production uses Alembic migrations."""
@@ -97,6 +104,8 @@ class Stores:
             self.overview_engine,
         }
 
+        if self.restricted_read_engine is not None:
+            engines.add(self.restricted_read_engine)
         for e in engines:
             await e.dispose()
 
