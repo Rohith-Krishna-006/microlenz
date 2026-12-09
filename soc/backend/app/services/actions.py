@@ -14,7 +14,7 @@ from app.db.base import incident_session
 from app.db.models import HistoricalCase, Incident, Playbook, TicketEvent, VerdictEvent
 from app.privacy.registry import get_registry
 from app.privacy.tokenizer import mask_free_text
-from app.services import audit
+from app.services.restricted_writes import workflow_write
 from app.services.access import require_access, can_access, require_idle_pipeline
 from app.services.tenant_access import require_member, is_member, active_tenant_for_incident
 from app.services.tenant_knowledge import ORIGIN, scoped
@@ -40,13 +40,12 @@ def _require_open(inc: Incident) -> None:
 
 
 async def _finish(incident_id: str, user: User, action: str, verdict_changed: bool = False) -> None:
-    await audit.record("Incidents", action, incident_id, user.oid, user.name)
     await get_bus().publish("incident.updated", {"id": incident_id})
     # Global overview generation is intentionally disabled; scoped counts are computed by the API.
 
 
 async def claim(incident_id: str, user: User) -> None:
-    async with incident_session() as s:
+    async with workflow_write(user, Incident, incident_id, "Incidents", "Claimed incident") as s:
         inc = await _load(s, incident_id, user)
         _require_open(inc)
         if inc.owner_oid != user.oid:
@@ -55,7 +54,6 @@ async def claim(incident_id: str, user: User) -> None:
         if inc.status == "New":
             inc.status = "In Progress"
         s.add(TicketEvent(incident_id=incident_id, actor_oid=user.oid, actor_name=user.name, text=f"Claimed by {user.name}"))
-        await s.commit()
     await _finish(incident_id, user, "Claimed incident")
 
 
@@ -69,14 +67,13 @@ async def transfer(incident_id: str, user: User, to_name: str, to_oid: str | Non
     to_name = target.name
     if not note.strip():
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A handoff note is required")
-    async with incident_session() as s:
+    async with workflow_write(user, Incident, incident_id, "Incidents", "Transferred incident") as s:
         inc = await _load(s, incident_id, user)
         _require_open(inc)
         await require_member(s, inc.id, to_oid)
         inc.owner_oid, inc.owner_name, inc.assigned_at = to_oid, to_name, datetime.now(timezone.utc)
         s.add(TicketEvent(incident_id=incident_id, actor_oid=user.oid, actor_name=user.name,
                           text=f"Transferred to {to_name}: {note.strip()}"))
-        await s.commit()
     await _finish(incident_id, user, "Transferred incident")
 
 
@@ -95,7 +92,7 @@ async def escalate(incident_id: str, user: User, to_role: str, to_email: str | N
     now = datetime.now(timezone.utc)
     hm = now.hour * 60 + now.minute
     label = f"{person.name} ({to_role})"
-    async with incident_session() as s:
+    async with workflow_write(user, Incident, incident_id, "Incidents", f"Escalated incident to {to_role}") as s:
         inc = await _load(s, incident_id, user)
         _require_open(inc)
         await require_member(s, inc.id, person.oid)
@@ -107,7 +104,6 @@ async def escalate(incident_id: str, user: User, to_role: str, to_email: str | N
                           "lu": {"t": hm, "by": user.name, "cm": "Escalation submitted for review.", "act": ""}}
         s.add(TicketEvent(incident_id=incident_id, actor_oid=user.oid, actor_name=user.name,
                           text=f"Escalated to {label} <{person.email}> ({urgency}): {reason.strip()}"))
-        await s.commit()
     await _finish(incident_id, user, f"Escalated incident to {to_role}")
     from app.services.live import get_bus
     await get_bus().publish("incident.escalated", {"id": incident_id, "to_role": to_role, "to_email": person.email})
@@ -141,7 +137,7 @@ async def reopen(incident_id: str, user: User, reason: str) -> None:
     if len(reason.strip()) < 5:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Say why the auto-close looks wrong")
     now = datetime.now(timezone.utc)
-    async with incident_session() as s:
+    async with workflow_write(user, Incident, incident_id, "Incidents", "Reopened auto-closed incident (model feedback)") as s:
         inc = await _load(s, incident_id, user)
         if not inc.auto_closed:
             raise HTTPException(status.HTTP_409_CONFLICT, "Only incidents auto-closed by the system can be reopened")
@@ -152,17 +148,15 @@ async def reopen(incident_id: str, user: User, reason: str) -> None:
         s.add(VerdictEvent(incident_id=incident_id, stage="analyst_reopen", verdict="NR"))
         s.add(TicketEvent(incident_id=incident_id, actor_oid=user.oid, actor_name=user.name,
                           text=f"Auto-close overridden by {user.name}: reopened for investigation. Reason: {reason.strip()}"))
-        await s.commit()
     await _finish(incident_id, user, "Reopened auto-closed incident (model feedback)", verdict_changed=True)
 
 
 async def add_note(incident_id: str, user: User, text: str) -> None:
     if not text.strip():
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A note is required")
-    async with incident_session() as s:
+    async with workflow_write(user, Incident, incident_id, "Incidents", "Added analyst note") as s:
         await _load(s, incident_id, user)
         s.add(TicketEvent(incident_id=incident_id, actor_oid=user.oid, actor_name=user.name, kind="note", text=text.strip()))
-        await s.commit()
     await _finish(incident_id, user, "Added analyst note")
 
 
@@ -172,7 +166,7 @@ async def resolve(incident_id: str, user: User, verdict: str, notes: str, stage:
     if not notes.strip():
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A note is required. Say what evidence supports your decision.")
     now = datetime.now(timezone.utc)
-    async with incident_session() as s:
+    async with workflow_write(user, Incident, incident_id, "Incidents", f"Resolved incident as {VERDICTS[verdict]}") as s:
         inc = await _load(s, incident_id, user)
         _require_open(inc)
         require_idle_pipeline(inc)
@@ -195,12 +189,11 @@ async def resolve(incident_id: str, user: User, verdict: str, notes: str, stage:
             await s.merge(HistoricalCase(id=case_id, tenant_id=tenant_id, title=TOKEN_RE.sub("[entity]", inc.title),
                 summary="Tenant incident resolved by an authorized reviewer.", steps_followed=[],
                 verdict=verdict, playbook_id=None, outcome=f"Resolved as {VERDICTS[verdict]}.", origin=ORIGIN))
-        await s.commit()
     await _finish(incident_id, user, f"Resolved incident as {VERDICTS[verdict]}", verdict_changed=True)
 
 
 async def approve_playbook(playbook_id: str, user: User) -> None:
-    async with incident_session() as s:
+    async with workflow_write(user, Playbook, playbook_id, "Playbooks", "Approved generated playbook") as s:
         pb = (await s.execute(select(Playbook).where(Playbook.id == playbook_id))).scalar_one_or_none()
         if pb is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Playbook not found")
@@ -214,5 +207,3 @@ async def approve_playbook(playbook_id: str, user: User) -> None:
         else:
             raise HTTPException(403, "Shared playbook approval unavailable")
         pb.status, pb.approved_by_oid = "approved", user.oid
-        await s.commit()
-    await audit.record("Playbooks", "Approved generated playbook", playbook_id, user.oid, user.name)

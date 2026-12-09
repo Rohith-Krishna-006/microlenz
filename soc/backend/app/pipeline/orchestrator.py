@@ -27,6 +27,7 @@ from sqlalchemy import func, select, text, update
 
 from app.core.config import get_settings
 from app.db.base import incident_session, raw_session, get_stores
+from app.services.restricted_writes import worker_write
 from app.db.models import (Analysis, HistoricalCase, Incident, Playbook, RawIncident, RejectedRecord, TicketEvent,
                            VerdictEvent, VaultEntry)
 from app.pipeline import classifier, enrichment, gateway, retrieval
@@ -210,7 +211,7 @@ async def run_analysis_worker():
 async def execute_claimed_incident(incident_id: str):
     """Process an already claimed incident; caller owns retries and recovery."""
     await _notify("incident.updated", {"id": incident_id})
-    async with incident_session() as s:
+    async with worker_write(incident_id) as s:
         inc = await s.get(Incident, incident_id)
         if not inc or inc.masking_status != "ok" or inc.pipeline_status != "analysing":
             raise RuntimeError("Incident is not eligible for analysis")
@@ -227,13 +228,12 @@ async def execute_claimed_incident(incident_id: str):
     gw = await _compute(gateway.classify, canonical)
     if not gw.is_soc:
         # Keep source alerts visible, even if the gateway is uncertain.
-        async with incident_session() as s:
+        async with worker_write(incident_id) as s:
             inc = await s.get(Incident, incident_id, with_for_update=True)
             if inc.pipeline_status != "analysing":
                 raise RuntimeError("Incident claim changed")
             inc.pipeline_status = "review"
             s.add(TicketEvent(incident_id=incident_id, text="SOC gateway did not confirm relevance; manual review required"))
-            await s.commit()
     else:
         await _analyse(record, source_name, canonical, ref, incident_id, received, gw, {}, masked, vault_map)
     await _notify("incident.updated", {"id": incident_id})
@@ -323,7 +323,7 @@ async def _analyse(record, source_name, canonical, ref, incident_id, received, g
 
     # 7. Persist incident, analysis, verdicts, history; new types get a draft playbook
     playbook_id = ctx.playbook["id"] if ctx.playbook else None
-    async with incident_session() as s:
+    async with worker_write(incident_id) as s:
         inc = await s.get(Incident, incident_id, with_for_update=True)
         if inc.pipeline_status != "analysing":
             return Outcome("duplicate", incident_id)
@@ -346,7 +346,6 @@ async def _analyse(record, source_name, canonical, ref, incident_id, received, g
         s.add(TicketEvent(incident_id=incident_id, kind="audit", text=f"AI verdict {ml.verdict} recorded (audit)"))
         if ctx.is_new_type:
             s.add(TicketEvent(incident_id=incident_id, text=f"New incident type: no history found; draft playbook {playbook_id} created for SME review"))
-        await s.commit()
 
     log.info("Incident %s processed (%s, %s) in %s", incident_id, ml.verdict, pipeline_status, timings)
     return Outcome("created", incident_id)
