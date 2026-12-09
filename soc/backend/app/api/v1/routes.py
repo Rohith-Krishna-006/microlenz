@@ -128,9 +128,15 @@ async def _scoped_overview(user: User, manual: bool) -> OverviewOut:
     now = datetime.now(timezone.utc)
     settings = get_settings()
     since = now - timedelta(hours=settings.overview_window_hours)
-    async with incident_session() as s:
-        rows = (await s.execute(select(Incident).where(Incident.received_at >= since))).scalars().all()
-        rows = [r for r in rows if can_access(r, user) and await is_member(s, r.id, user.oid)]
+    query = select(Incident).where(Incident.received_at >= since)
+    restricted = get_stores().restricted_reads
+    if restricted is not None:
+        from app.services.restricted_incidents import member_incidents
+        rows = await member_incidents(restricted, user, query)
+    else:
+        async with incident_session() as s:
+            rows = (await s.execute(query)).scalars().all()
+            rows = [r for r in rows if can_access(r, user) and await is_member(s, r.id, user.oid)]
     tp = sum(r.final_verdict == "TP" for r in rows)
     fp = sum(r.final_verdict == "FP" for r in rows)
     nw = sum(r.status == "New" for r in rows)
@@ -179,10 +185,16 @@ async def live_stream(request: Request, user: User = Depends(require_analyst()))
                     incident_id = event.get("data", {}).get("id")
                     if not isinstance(incident_id, str):
                         continue
-                    async with incident_session() as s:
-                        incident = await s.get(Incident, incident_id)
-                        if incident is None or not can_access(incident, user) or not await is_member(s, incident.id, user.oid):
+                    restricted = get_stores().restricted_reads
+                    if restricted is not None:
+                        from app.services.restricted_incidents import member_incidents
+                        if not await member_incidents(restricted, user, select(Incident).where(Incident.id == incident_id)):
                             continue
+                    else:
+                        async with incident_session() as s:
+                            incident = await s.get(Incident, incident_id)
+                            if incident is None or not can_access(incident, user) or not await is_member(s, incident.id, user.oid):
+                                continue
                     safe_event = json.dumps({"kind": "incident.updated", "data": {"id": incident_id}})
                     yield f"data: {safe_event}\n\n"
                 except (ValueError, TypeError, AttributeError):

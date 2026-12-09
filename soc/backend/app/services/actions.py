@@ -116,9 +116,16 @@ async def escalate(incident_id: str, user: User, to_role: str, to_email: str | N
 async def escalations_for(user: User) -> list[str]:
     """Incident ids escalated to this SME / lead (for their page)."""
     from app.services.assignment import Analyst
-    async with incident_session() as s:
-        rows = (await s.execute(select(Incident).where(Incident.escalation.isnot(None)))).scalars().all()
-        rows = [r for r in rows if await is_member(s, r.id, user.oid)]
+    from app.db.base import get_stores
+    query = select(Incident).where(Incident.escalation.isnot(None))
+    restricted = get_stores().restricted_reads
+    if restricted is not None:
+        from app.services.restricted_incidents import member_incidents
+        rows = await member_incidents(restricted, user, query)
+    else:
+        async with incident_session() as s:
+            rows = (await s.execute(query)).scalars().all()
+            rows = [r for r in rows if await is_member(s, r.id, user.oid)]
     out = []
     for r in rows:
         e = r.escalation or {}

@@ -12,8 +12,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.core.config import get_settings
-from app.db.base import incident_session
-from app.db.models import Analysis, HistoricalCase, Incident, Playbook
+from app.db.base import incident_session, get_stores
+from app.db.models import Analysis, HistoricalCase, Incident, Playbook, VaultEntry
 from app.privacy.tokenizer import TOKEN_RE, detokenize
 from app.services import vault as vault_svc
 from app.services.access import can_access
@@ -43,7 +43,22 @@ def _ms(d: datetime | None) -> int | None:
     return int((d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp() * 1000)
 
 
+async def _restricted_view(s, incident, detail=False):
+    from app.privacy.crypto import decrypt
+    entries = list((await s.execute(select(VaultEntry).where(
+        VaultEntry.incident_id == incident.id))).scalars().all())
+    vault = {e.token: decrypt(e.value_encrypted) for e in entries}
+    analysis = await visible_analysis(s, incident.id, incident.tenant_id)
+    return _to_view(incident, vault, entries, {}, detail=detail, analysis=analysis)
+
+
 async def list_incidents(user, limit: int = 500) -> list[dict]:
+    restricted = get_stores().restricted_reads
+    if restricted is not None:
+        from app.services.restricted_incidents import member_incidents
+        query = select(Incident).options(selectinload(Incident.events)).order_by(Incident.received_at.desc(), Incident.id).limit(limit)
+        rows = await member_incidents(restricted, user, query, project=_restricted_view)
+        return sorted(rows, key=lambda r: (-(r['receivedAt'] or 0), r['id']))[:limit]
     async with incident_session() as s:
         rows = list((await s.execute(
             select(Incident).options(selectinload(Incident.events))
@@ -57,6 +72,14 @@ async def list_incidents(user, limit: int = 500) -> list[dict]:
 
 
 async def get_incident(incident_id: str, user) -> dict | None:
+    restricted = get_stores().restricted_reads
+    if restricted is not None:
+        from app.services.restricted_incidents import member_incidents
+        query = select(Incident).options(selectinload(Incident.events)).where(Incident.id == incident_id)
+        async def detail(s, incident):
+            return await _restricted_view(s, incident, detail=True)
+        rows = await member_incidents(restricted, user, query, project=detail)
+        return rows[0] if rows else None
     async with incident_session() as s:
         r = (await s.execute(select(Incident).options(selectinload(Incident.events))
                              .where(Incident.id == incident_id))).scalar_one_or_none()

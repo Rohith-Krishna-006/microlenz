@@ -92,13 +92,18 @@ async def assigned_notifications(user) -> list[dict]:
 
     since = datetime.now(timezone.utc) - timedelta(hours=24)
     tz = ZoneInfo(get_settings().timezone)
-    async with incident_session() as s:
-        rows = (await s.execute(
-            select(Incident).where(Incident.owner_oid == user.oid,
-                                   Incident.assigned_at >= since)
-            .order_by(Incident.assigned_at.desc()).limit(50))).scalars().all()
-        from app.services.tenant_access import is_member
-        rows = [r for r in rows if await is_member(s, r.id, user.oid)]
+    from app.db.base import get_stores
+    query = select(Incident).where(Incident.owner_oid == user.oid, Incident.assigned_at >= since).order_by(Incident.assigned_at.desc(), Incident.id).limit(50)
+    restricted = get_stores().restricted_reads
+    if restricted is not None:
+        from app.services.restricted_incidents import member_incidents
+        rows = await member_incidents(restricted, user, query)
+        rows = sorted(rows, key=lambda r: (-r.assigned_at.timestamp(), r.id))[:50]
+    else:
+        async with incident_session() as s:
+            rows = (await s.execute(query)).scalars().all()
+            from app.services.tenant_access import is_member
+            rows = [r for r in rows if await is_member(s, r.id, user.oid)]
     out = []
     for r in rows:
         at = r.assigned_at if r.assigned_at.tzinfo else r.assigned_at.replace(tzinfo=timezone.utc)
