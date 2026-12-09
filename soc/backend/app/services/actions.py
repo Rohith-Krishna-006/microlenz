@@ -16,7 +16,9 @@ from app.privacy.registry import get_registry
 from app.privacy.tokenizer import mask_free_text
 from app.services import audit
 from app.services.access import require_access, can_access, require_idle_pipeline
-from app.services.tenant_access import require_member, is_member
+from app.services.tenant_access import require_member, is_member, active_tenant_for_incident
+from app.services.tenant_knowledge import ORIGIN, stamp_new, scoped
+from app.privacy.tokenizer import TOKEN_RE
 from app.core.config import get_settings
 from app.services.live import get_bus
 
@@ -40,13 +42,7 @@ def _require_open(inc: Incident) -> None:
 async def _finish(incident_id: str, user: User, action: str, verdict_changed: bool = False) -> None:
     await audit.record("Incidents", action, incident_id, user.oid, user.name)
     await get_bus().publish("incident.updated", {"id": incident_id})
-    if verdict_changed:  # TP/FP/pending counts changed: refresh the team overview now, not at the next half hour
-        from app.services.overview import compute_snapshot
-        try:
-            await compute_snapshot()
-        except Exception:  # the overview must never block an analyst action
-            import logging
-            logging.getLogger(__name__).exception("Overview refresh after %s failed", action)
+    # Global overview generation is intentionally disabled; scoped counts are computed by the API.
 
 
 async def claim(incident_id: str, user: User) -> None:
@@ -180,13 +176,19 @@ async def resolve(incident_id: str, user: User, verdict: str, notes: str, stage:
         s.add(VerdictEvent(incident_id=incident_id, stage=stage, verdict=verdict, at=now, actor_oid=user.oid))
         s.add(TicketEvent(incident_id=incident_id, actor_oid=user.oid, actor_name=user.name,
                           text=f"Resolved as {VERDICTS[verdict]}: {notes.strip()}"))
-        # Learn: the resolved incident becomes history for the RAG (masked; analyst notes masked too).
-        pb = (await s.execute(select(Playbook).where(Playbook.id == inc.playbook_id))).scalar_one_or_none() if inc.playbook_id else None
-        await s.merge(HistoricalCase(  # merge: a reopened-and-resolved-again incident updates its history entry
-            id=f"HC-{incident_id}", title=inc.title, summary=inc.description[:600],
-            steps_followed=(pb.steps if pb else []), verdict=verdict, playbook_id=inc.playbook_id,
-            outcome=f"Resolved as {VERDICTS[verdict]}. " + mask_free_text(notes.strip(), get_registry())[:400],
-            origin="resolved_incident"))
+        # New scoped knowledge uses a separate ID; never promote legacy rows or copy analyst notes.
+        tenant_id = await active_tenant_for_incident(s, incident_id)
+        if tenant_id is None:
+            raise HTTPException(404, "Incident not found")
+        case_id = f"HC-T1-{incident_id}"
+        old = await s.get(HistoricalCase, case_id)
+        if old is not None and (await s.execute(scoped(HistoricalCase, tenant_id).where(HistoricalCase.id == case_id))).scalar_one_or_none() is None:
+            raise HTTPException(409, "Knowledge provenance conflict")
+        if inc.masking_status == "ok":
+            await s.merge(HistoricalCase(id=case_id, title=TOKEN_RE.sub("[entity]", inc.title),
+                summary="Tenant incident resolved by an authorized reviewer.", steps_followed=[],
+                verdict=verdict, playbook_id=None, outcome=f"Resolved as {VERDICTS[verdict]}.", origin=ORIGIN))
+            await stamp_new(s, HistoricalCase, case_id, tenant_id)
         await s.commit()
     await _finish(incident_id, user, f"Resolved incident as {VERDICTS[verdict]}", verdict_changed=True)
 
@@ -196,8 +198,13 @@ async def approve_playbook(playbook_id: str, user: User) -> None:
         pb = (await s.execute(select(Playbook).where(Playbook.id == playbook_id))).scalar_one_or_none()
         if pb is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Playbook not found")
+        if not user.has(get_settings().role_sme, get_settings().role_lead):
+            raise HTTPException(403, "Reviewer role required")
         if pb.created_from_incident:
             await _load(s, pb.created_from_incident, user)
+            tenant_id = await active_tenant_for_incident(s, pb.created_from_incident)
+            if tenant_id is None or (await s.execute(scoped(Playbook, tenant_id).where(Playbook.id == pb.id))).scalar_one_or_none() is None:
+                raise HTTPException(404, "Playbook not found")
         else:
             raise HTTPException(403, "Shared playbook approval unavailable")
         pb.status, pb.approved_by_oid = "approved", user.oid

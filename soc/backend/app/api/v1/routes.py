@@ -15,6 +15,7 @@ from app.db.base import incident_session
 from app.db.models import AuditLog, Playbook, Incident
 from app.services.access import can_access
 from app.services.tenant_access import is_member, shared_membership
+from app.services.tenant_knowledge import member_playbooks
 from app.pipeline.orchestrator import process_record
 from app.pipeline.sources.base import IncidentSource
 from app.schemas.api import (EscalateIn, IngestIn, IngestOut, NoteIn, OverviewOut, PlaybookOut, ReopenIn, ResolveIn, TransferIn,
@@ -199,12 +200,14 @@ async def live_stream(request: Request, user: User = Depends(require_analyst()))
 # ----------------------------------------------------------------------------- playbooks
 @router.get("/playbooks", response_model=list[PlaybookOut], tags=["playbooks"])
 async def list_playbooks(status: str | None = None, user: User = Depends(require_analyst())) -> list[PlaybookOut]:
-    raise HTTPException(503, "Tenant-scoped playbooks unavailable")
+    async with incident_session() as s:
+        rows = await member_playbooks(s, user.oid, status)
+        return [PlaybookOut(**{k: getattr(p, k) for k in PlaybookOut.model_fields}) for p in rows]
 
 
 @router.post("/playbooks/{playbook_id}/approve", status_code=204, tags=["playbooks"])
 async def approve_playbook(playbook_id: str, user: User = Depends(require_sme())) -> None:
-    raise HTTPException(503, "Tenant-scoped playbooks unavailable")
+    await actions.approve_playbook(playbook_id, user)
 
 
 # ----------------------------------------------------------------------------- pipeline ingest (service role)

@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 
 from app.core.config import get_settings
 from app.db.base import incident_session, raw_session
@@ -38,6 +38,9 @@ from app.privacy.crypto import encrypt, decrypt
 from app.privacy.registry import get_registry
 from app.privacy.tokenizer import MaskingError, mask_incident, strip_hint
 from app.services import assignment, vault
+from app.services.tenant_access import active_tenant_for_incident
+from app.services.tenant_knowledge import ORIGIN, load_knowledge, stamp_new, scoped
+from app.privacy.tokenizer import TOKEN_RE
 from app.services.ids import next_incident_id
 from app.services.live import get_bus
 
@@ -46,13 +49,13 @@ _lock = asyncio.Lock()  # serialize ingestion and ID allocation
 _compute_lock = threading.Lock()  # model, NER and RAG caches are shared in this process
 
 
-def _locked_compute(fn, *args):
+def _locked_compute(fn, *args, **kwargs):
     with _compute_lock:
-        return fn(*args)
+        return fn(*args, **kwargs)
 
 
-async def _compute(fn, *args):
-    return await asyncio.to_thread(_locked_compute, fn, *args)
+async def _compute(fn, *args, **kwargs):
+    return await asyncio.to_thread(_locked_compute, fn, *args, **kwargs)
 
 
 @dataclass
@@ -214,6 +217,8 @@ async def execute_claimed_incident(incident_id: str):
         inc = await s.get(Incident, incident_id)
         if not inc or inc.masking_status != "ok" or inc.pipeline_status != "analysing":
             raise RuntimeError("Incident is not eligible for analysis")
+        if await active_tenant_for_incident(s, incident_id) is None:
+            raise RuntimeError("Incident tenant provenance unavailable")
         raw = await s.get(RawIncident, incident_id)
         record = json.loads(decrypt(raw.payload_encrypted))
         canonical = to_canonical(record, inc.source)
@@ -257,8 +262,9 @@ async def _analyse(record, source_name, canonical, ref, incident_id, received, g
 
     # 5. Hybrid RAG over masked history
     t = time.perf_counter()
-    # Existing knowledge has no verified tenant provenance; fail closed.
-    ctx = await _compute(retrieval.retrieve, masked, [], [], include_documents=False)
+    async with incident_session() as s:
+        pbs, cases = await load_knowledge(s, tenant_id)
+    ctx = await _compute(retrieval.retrieve, masked, pbs, cases, include_documents=False)
     timings["retrieval"] = _ms(t)
 
     # 6. LLM analysis (masked prompt only)
@@ -320,8 +326,10 @@ async def _analyse(record, source_name, canonical, ref, incident_id, received, g
         inc = await s.get(Incident, incident_id, with_for_update=True)
         if inc.pipeline_status != "analysing":
             return Outcome("duplicate", incident_id)
+        if await active_tenant_for_incident(s, incident_id) != tenant_id:
+            raise RuntimeError("Incident tenant changed during analysis")
         if ctx.is_new_type:
-            playbook_id = await _draft_playbook(s, incident_id, str(masked.get("title")), llm_content)
+            playbook_id = await _draft_playbook(s, incident_id, str(masked.get("title")), llm_content, tenant_id)
         # Only update AI fields; preserve manual verdict, owner and workflow status.
         inc.ai_verdict = ml.verdict
         inc.ai_confidence = ml.p_true_positive
@@ -330,7 +338,7 @@ async def _analyse(record, source_name, canonical, ref, incident_id, received, g
         inc.pipeline_status = pipeline_status
         s.add(Analysis(incident_id=incident_id, ml={**ml.__dict__, "enrichment": enr.findings}, retrieval=ctx.to_dict(), llm=llm_content,
                        llm_model=llm_model, guard={"llm_issues": llm_issues, "masking_ok": masking_ok,
-                                                   "gateway": gw.reason}, timings_ms=timings))
+                                                   "gateway": gw.reason, "tenant_scope_v1": str(tenant_id)}, timings_ms=timings))
         s.add(VerdictEvent(incident_id=incident_id, stage="ai", verdict=ml.verdict))
         source_label = "Rapid7 InsightIDR" if source_name == "rapid7" else "the incident source"
         s.add(TicketEvent(incident_id=incident_id, text=f"Incident from {source_label} analysed (ticket)"))
@@ -343,28 +351,23 @@ async def _analyse(record, source_name, canonical, ref, incident_id, received, g
     return Outcome("created", incident_id)
 
 
-async def _knowledge() -> tuple[list[dict], list[dict]]:
-    async with incident_session() as s:
-        pbs = [{"id": p.id, "name": p.name, "applies_to": p.applies_to, "steps": p.steps, "reasoning": p.reasoning,
-                "status": p.status} for p in (await s.execute(select(Playbook))).scalars()]
-        cases = [{"id": c.id, "title": c.title, "summary": c.summary, "steps_followed": c.steps_followed,
-                  "outcome": c.outcome, "playbook_id": c.playbook_id} for c in (await s.execute(select(HistoricalCase))).scalars()]
-    return pbs, cases
-
-
-async def _draft_playbook(s, incident_id: str, masked_title: str, llm: dict) -> str:
-    # Incident IDs are unique; concurrent analyses must not use count()+1.
-    pb_id = f"PB-NEW-{incident_id}"
+async def _draft_playbook(s, incident_id: str, masked_title: str, llm: dict, tenant_id) -> str:
+    # Never reuse a legacy draft or its content. Reusable text must not contain incident-local tokens.
+    pb_id = f"PB-T1-{incident_id}"
     existing = await s.get(Playbook, pb_id)
     if existing:
-        if existing.created_from_incident != incident_id:
+        verified = (await s.execute(scoped(Playbook, tenant_id).where(Playbook.id == pb_id))).scalar_one_or_none()
+        if verified is None or existing.created_from_incident != incident_id:
             raise RuntimeError("Draft playbook identity collision")
         return pb_id
-    steps = llm.get("recommended_steps") or ["Review the incident evidence", "Confirm with the affected party",
-                                             "Contain if malicious", "Document the outcome"]
-    s.add(Playbook(id=pb_id, name=masked_title, applies_to=[masked_title], steps=steps,
-                   reasoning="Generated for a new incident type with no history. Requires SME review.",
-                   status="draft", origin="generated", created_from_incident=incident_id))
+    title = TOKEN_RE.sub("[entity]", masked_title)[:256]
+    # Generic review steps are deliberately used instead of copying incident-specific LLM output.
+    steps = ["Review the incident evidence", "Confirm with the affected party",
+             "Contain if malicious", "Document the outcome"]
+    s.add(Playbook(id=pb_id, name=title, applies_to=[title], steps=steps,
+                   reasoning="Generated for a new incident type. Requires SME review.",
+                   status="draft", origin=ORIGIN, created_from_incident=incident_id))
+    await stamp_new(s, Playbook, pb_id, tenant_id)
     return pb_id
 
 

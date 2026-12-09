@@ -433,6 +433,12 @@ class Rapid7Source(IncidentSource):
                         type(exc).__name__
                     )
 
+                    # Do not hammer the API after throttling or authorization failure.
+                    # Leave this and subsequent alerts eligible for the next poll.
+                    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403, 429):
+                        log.warning("Rapid7 evidence polling paused after authorization or rate limit response")
+                        break
+
                     if isinstance(exc, (
                         httpx.HTTPStatusError,
                         httpx.TransportError
